@@ -37,6 +37,10 @@ It looks like the rest of Nemo (system theme, light or dark); only the name SKAI
   "No files were changed").
 - **Settings** (menu button in the header) — what SKAI may do, the model in use, New conversation.
 
+Several steps go in one answer and run in order, each using what the earlier ones made: "create
+notes.md, put it in docs/ and rename old.txt" is done in one go (up to 3 actions with a small model,
+5 medium, 10 large).
+
 SKAI can work on single files or on groups: "every `*.jpg` into `photos/`" is one action, so even a small
 model can tidy hundreds of files. Moving more than 10 files at once shows the whole list and asks first;
 deleting always asks (one file or a group); replacing the content of a file shows the old and new text and
@@ -79,7 +83,7 @@ Models are managed with SKAI Manager (Alt + F9). How much it gives the model dep
 
 | Model | Context | Folder list | Text of one file | Lookups before acting | Actions per answer |
 |---|---|---|---|---|---|
-| small (< 4B) | 4k | 40 names, 1 subfolder level | 1 500 characters | 1 | 2 |
+| small (< 4B) | 4k | 40 names, 1 subfolder level | 1 500 characters | 1 | 3 |
 | medium (4–10B) | 8k | 150 names, 2 levels | 6 000 characters | 2 | 5 |
 | large (≥ 10B) | 16k | 400 names, 4 levels | 12 000 characters | 3 | 10 |
 

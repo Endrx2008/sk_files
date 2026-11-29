@@ -25,7 +25,7 @@ class Budget:
     history_turns: int     # earlier exchanges kept (plain replies only)
 
 
-SMALL = Budget("small", 4096, 1024, 40, 1, 1500, 1200, 8, 1, 2, 1, 2)
+SMALL = Budget("small", 4096, 1024, 40, 1, 1500, 1200, 8, 1, 3, 1, 2)
 MEDIUM = Budget("medium", 8192, 2048, 150, 2, 6000, 4000, 20, 2, 5, 2, 4)
 LARGE = Budget("large", 16384, 4096, 400, 4, 12000, 8000, 40, 3, 10, 3, 6)
 

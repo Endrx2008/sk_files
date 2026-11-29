@@ -72,6 +72,8 @@ def system_prompt(s: Settings, b: Budget) -> str:
         "Rules:",
         f"- {where}",
         "- Use the real names from the folder list (new files excepted). Never invent what a file contains.",
+        "- The actions run in the order you write them: a later action may use what an earlier one made "
+        "(create a file, then move it).",
         "- Write files completely and well formatted, in the language the user writes in.",
     ]
     if not s.read_contents:
@@ -88,6 +90,11 @@ def system_prompt(s: Settings, b: Budget) -> str:
             "User: what is in notes.txt?",
             ('{"reply":"I am reading it.","actions":[{"type":"read","path":"notes.txt"}]}' if s.read_contents
              else '{"reply":"I can only see file names: turn on Read contents.","actions":[]}'),
+            "User: make docs/todo.md with milk, and rename old.txt to new.txt",
+            '{"reply":"Done.","actions":[{"type":"mkdir","path":"docs"},{"type":"create","path":"docs/todo.md",'
+            '"content":"- milk"},{"type":"move","from":"old.txt","to":"new.txt"}]}' if s.subfolders else
+            '{"reply":"Done.","actions":[{"type":"create","path":"todo.md","content":"- milk"},'
+            '{"type":"move","from":"old.txt","to":"new.txt"}]}',
             "User: hello",
             '{"reply":"Hello! What should I do with your files?","actions":[]}',
         ]
