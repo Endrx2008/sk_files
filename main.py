@@ -2,91 +2,64 @@
 # Copyright (C) 2026 Enrico Miot (EndrX)
 # Licensed under GNU GPL v3 or later — see the LICENSE file or <https://www.gnu.org/licenses/>
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""sk_files: the SKAI sidebar for the file manager.
+"""sk_files without Nemo: the same SKAI panel in a window of its own.
 
-    python3 main.py [FOLDER or FILE]     open the sidebar (next to pcmanfm when one is open)
-    python3 main.py --daemon             started at login: hidden, it appears with every pcmanfm
-                                         window, glued to its right side, and follows its folder
+    python3 main.py [FOLDER or FILE]
 
-The file manager's right-click action "SKAI here" runs this with the folder (or a file: its folder
-is used). Only one sidebar runs: a second call hands its folder to the open one and quits."""
+Inside Nemo the panel is a column of every window (nemo/sk_files_nemo.py). Only one window runs:
+a second call shows the folder in the open one."""
 
-import os
 import sys
 from pathlib import Path
+from urllib.parse import unquote, urlparse
 
-from PyQt6.QtCore import QByteArray
-from PyQt6.QtNetwork import QLocalServer, QLocalSocket
-from PyQt6.QtWidgets import QApplication
+import gi
 
-from sk_files import APP_ID
-from sk_files.config import setup_logging
-from sk_files.sidebar import Sidebar
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
-SERVER = f"{APP_ID}-{os.getuid()}"
-
-
-def target_folder(argv) -> Path | None:
-    args = [a for a in argv[1:] if a != "--daemon" and a.strip()]
-    if args:
-        arg = args[0]
-        if arg.startswith("file://"):
-            from urllib.parse import unquote, urlparse
-            arg = unquote(urlparse(arg).path)
-        p = Path(arg).expanduser()
-        return p if p.is_dir() else p.parent
-    return None
+from sk_files import APP_ID  # noqa: E402
+from sk_files.config import setup_logging  # noqa: E402
+from sk_files.panel import Panel  # noqa: E402
 
 
-def hand_over(folder: Path | None, send: bool = True) -> bool:
-    """True when a sidebar is already open (and, with send, took the folder)."""
-    sock = QLocalSocket()
-    sock.connectToServer(SERVER)
-    if not sock.waitForConnected(300):
-        return False
-    if not send:
-        sock.disconnectFromServer()
-        return True
-    sock.write(QByteArray((str(folder) if folder else "-").encode("utf-8")))
-    sock.flush()
-    sock.waitForBytesWritten(1000)
-    sock.disconnectFromServer()
-    return True
+def folder_of(arg: str) -> Path:
+    if arg.startswith("file://"):
+        arg = unquote(urlparse(arg).path)
+    p = Path(arg).expanduser()
+    return p if p.is_dir() else p.parent
+
+
+class App(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id="org.skorpion.SkFiles", flags=Gio.ApplicationFlags.HANDLES_OPEN)
+        self.win = None
+
+    def _window(self, folder: Path):
+        if self.win is None:
+            self.win = Gtk.ApplicationWindow(application=self, title="SKAI · sk_files")
+            self.panel = Panel(folder)
+            self.win.add(self.panel)
+            width = max(320, min(int(self.panel.settings.width), 900))
+            self.win.set_default_size(width, 820)
+            self.win.show_all()
+            self.panel._refresh_lock()
+        else:
+            self.panel.follow_folder(folder)
+        self.win.present()
+
+    def do_activate(self):
+        self._window(Path.cwd())
+
+    def do_open(self, files, _n, _hint):
+        path = files[0].get_path() if files else None
+        self._window(folder_of(path) if path else Path.cwd())
 
 
 def main() -> int:
     setup_logging()
-    app = QApplication(sys.argv)
-    app.setApplicationName(APP_ID)  # X11 WM_CLASS "skorpion-sk-files", like the other Skorpion windows
-    app.setOrganizationName("Skorpion OS")
-    app.setDesktopFileName(APP_ID)  # Wayland app_id, for the compositor's window rules
-    daemon = "--daemon" in sys.argv
-    folder = target_folder(sys.argv)
-    if hand_over(folder, send=not daemon):
-        return 0
-    app.setQuitOnLastWindowClosed(not daemon)
-
-    win = Sidebar(folder or Path.home(), daemon=daemon)
-    server = QLocalServer()
-    QLocalServer.removeServer(SERVER)  # a stale socket left by a crash
-
-    def receive():
-        conn = server.nextPendingConnection()
-        if conn is None:
-            return
-
-        def read():
-            data = bytes(conn.readAll()).decode("utf-8", "replace").strip()
-            if data:
-                win.bring_up(None if data == "-" else Path(data))
-
-        conn.readyRead.connect(read)
-        conn.disconnected.connect(conn.deleteLater)
-
-    server.newConnection.connect(receive)
-    server.listen(SERVER)
-    win.start_attached()
-    return app.exec()
+    GLib.set_prgname(APP_ID)  # X11 class / Wayland app_id "skorpion-sk-files"
+    return App().run(sys.argv)
 
 
 if __name__ == "__main__":

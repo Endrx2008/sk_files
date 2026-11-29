@@ -1,45 +1,30 @@
 # sk_files — SKAI for the file manager
 
-A sidebar of [Skorpion OS](https://github.com/Endrx2008/skorpion_os) for the file manager: every
-**pcmanfm** window gets the SKAI column glued to its right side, and the column follows the folder you
-open. From there **SKAI** creates, edits, finds and tidies the files of that folder; you can also edit
-files yourself and search without the AI. *Italiano: [README.it.md](README.it.md).*
+A plugin of [Skorpion OS](https://github.com/Endrx2008/skorpion_os) for **Nemo**, the file manager: every
+Nemo window gets a **SKAI** column on the right of the file view, and the column always works in the
+folder the window shows. From there SKAI creates, edits, finds and tidies the files of that folder; you
+can also edit files yourself and search without the AI. *Italiano: [README.it.md](README.it.md).*
 
-Works with **pcmanfm** and **pcmanfm-qt** (both read the standard file-manager actions), on Debian and Arch.
+Works on Debian and Arch, in every Skorpion session (Cinnamon, i3, Hyprland): it is part of Nemo, not a
+separate window. Other file managers (pcmanfm, pcmanfm-qt, Thunar, Dolphin, Nautilus) cannot host a side
+panel, which is why Skorpion uses Nemo for this.
 
 ## Install
 
 In Skorpion OS it is already there. Elsewhere:
 
 ```sh
-sh install-deps.sh     # PyQt6, requests, pdftotext, pkexec, AT-SPI, xdotool, wmctrl (apt or pacman)
-sh install.sh          # right-click "SKAI here", menu entry, start at login
+sh install-deps.sh     # Nemo + nemo-python, GTK 3, requests, PyQt6, pdftotext, pkexec (apt or pacman)
+sh install.sh          # links the extension into Nemo, adds "SKAI Files" to the menu
+nemo -q                # close Nemo; open it again and the column is there
 ```
 
-Then log out and in again (or start it now: `python3 main.py --daemon &`). On i3 and Hyprland add the
-line that `install.sh` prints to their config, because they do not read the autostart folder.
-`sh install.sh --remove` takes everything away again.
-For every user: copy this folder to a root-owned place (e.g. `/usr/lib/sk_files`) and run
-`sudo sh install.sh --system` from there.
+`sh install.sh --remove` takes it away again. For every user: copy this folder to a root-owned place
+(e.g. `/usr/lib/sk_files`) and run `sudo sh install.sh --system` from there.
 
-## Part of pcmanfm
+Without Nemo the same panel opens in a window of its own: `python3 main.py FOLDER` (menu: **SKAI Files**).
 
-pcmanfm and pcmanfm-qt cannot host a side panel themselves, so sk_files runs at login (`--daemon`) and:
-
-- shows the sidebar when a file manager window opens and hides it when the last one closes;
-- glues it to the right side of the window you are using:
-  - **i3** (Lite): the window is split, SKAI takes 400 px on the right (floating windows: beside them);
-  - **Hyprland** (Mantis): the new tile goes on the right, or SKAI floats beside a floating window;
-  - **Cinnamon** and other X11 desktops: SKAI follows the window frame without a border of its own, and
-    the file manager window is made narrower when there is no room on the right;
-- follows the folder open in the file manager (it reads the location bar through the accessibility
-  bus, AT-SPI). Right-click → **SKAI here** and the **Folder…** button still work.
-
-The **×** button hides the sidebar until the next file manager window or "SKAI here". By hand:
-`python3 main.py FOLDER`. Only one sidebar runs. `SK_FILES_ATTACH=i3|hyprland|x11|none` forces the way
-it is glued.
-
-## The sidebar
+## The panel
 
 - **Chat** — ask SKAI in plain words: "make a shopping list in shopping.md", "summarise report.txt into
   summary.pdf", "where did I write about the budget?", "rename all photos to 2026-…".
@@ -72,8 +57,8 @@ SKAI can neither see nor change, until you press **Unlock…** and give the root
 - folders with keys or passwords wherever they are (`.ssh`, `.gnupg`, `keyrings`, `.mozilla` …).
 
 Links are followed first, so a link cannot lead around the rule. Unlocking starts one small helper as
-root with `pkexec` (one password for the session); **Lock again** or closing the sidebar ends it.
-A polkit agent must run in your session (LXQt and LXDE have one; on i3 or Hyprland start one).
+root with `pkexec` (one password for the session); **Lock again** or closing the window ends it.
+A polkit agent must run in your session (Cinnamon has one; on i3 or Hyprland start one).
 
 ## SKAI and the size of the model
 
@@ -94,24 +79,29 @@ the chat then shows what was really done and what did not happen.
 When SKAI_ Memory is installed (it comes with the `sk-notes` package) sk_files reads what the other SKAI
 apps know and records each exchange in its own notes (`plugins/sk_files`).
 
-Settings (the flags, the width) are in `~/.config/sk_files/settings.json`, the log in
+Settings (the flags, the width of the column) are in `~/.config/sk_files/settings.json`, the log in
 `~/.cache/sk_files/sk_files.log`.
+
+## Themes
+
+The panel uses the Skorpion colours, dark or light like the launcher and SKAI Manager
+(`~/.config/pylauncher_settings/theme_config.json`), and switches at once when that theme changes.
+Only the panel is styled: the rest of Nemo keeps its own theme.
 
 ## Files
 
 | File | What it is |
 |---|---|
-| `main.py` | start (`--daemon` at login), one sidebar only |
-| `sk_files/attach.py` | glues the sidebar to pcmanfm (i3, Hyprland, X11) |
-| `sk_files/follow.py`, `follow_worker.py` | follows the folder open in pcmanfm (AT-SPI) |
-| `sk_files/sidebar.py` | the window: Chat, Editor, Search, flags, lock |
+| `nemo/sk_files_nemo.py` | the Nemo extension: places the column, tells it the folder |
+| `sk_files/panel.py` | the panel (GTK 3): Chat, Editor, Search, flags, lock |
+| `main.py` | the same panel in a window of its own (without Nemo) |
 | `sk_files/agent.py` | one SKAI turn: JSON actions, checks, lookup rounds |
 | `sk_files/prompts.py` | what SKAI is told, by model size |
 | `sk_files/budget.py` | the limits of each model size |
-| `sk_files/fsops.py` | files: rules, reading, writing (PDF/ODT/HTML), search |
+| `sk_files/fsops.py`, `render_helper.py` | files: rules, reading, writing, search; PDF/ODT/HTML made by Qt in its own process |
 | `sk_files/guard.py`, `root_helper.py` | protected folders and the root helper |
 | `sk_files/ollama.py`, `web.py`, `config.py`, `theme.py` | Ollama, DuckDuckGo, settings, colours |
-| `integration/`, `install.sh`, `install-deps.sh` | right-click action, menu entry, autostart, packages |
+| `integration/`, `install.sh`, `install-deps.sh` | menu entry, installation, packages |
 
 ## License
 

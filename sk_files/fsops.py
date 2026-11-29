@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import zipfile
 from pathlib import Path
 
@@ -23,6 +24,7 @@ from .guard import RootSession, protection_reason, resolve
 
 TEXT_LIMIT = 1024 * 1024        # files bigger than this are not searched inside
 RICH_FORMATS = {".pdf", ".odt", ".html", ".htm"}
+RENDER_HELPER = Path(__file__).resolve().with_name("render_helper.py")
 REFUSED_FORMATS = {".docx", ".doc", ".xlsx", ".xls", ".pptx", ".ppt", ".epub"}
 
 
@@ -203,39 +205,22 @@ class Workspace:
             raise ActionError(f"no permission to write '{self.rel(p)}'") from None
 
     def render(self, p: Path, content: str) -> bytes:
-        """The bytes of the file: PDF/ODT/HTML made by Qt from Markdown (or HTML), the rest as text."""
+        """The bytes of the file: PDF/ODT/HTML made from Markdown (or HTML) by render_helper.py (Qt, in its
+        own process), the rest as plain text."""
         suffix = p.suffix.lower()
         if suffix in REFUSED_FORMATS:
             raise ActionError(f"{suffix} files cannot be made here: use .odt, .pdf, .md or .txt")
         if suffix not in RICH_FORMATS:
             return content.encode("utf-8")
-        from PyQt6.QtCore import QBuffer, QByteArray, QIODevice, QMarginsF
-        from PyQt6.QtGui import QPageLayout, QPageSize, QPdfWriter, QTextDocument, QTextDocumentWriter
-        doc = QTextDocument()
-        looks_html = bool(re.search(r"<(html|body|p|h[1-6]|table|div)\b", content, re.I))
-        if looks_html:
-            doc.setHtml(content)
-        else:
-            doc.setMarkdown(content)
-        if suffix in (".html", ".htm"):
-            return (content if looks_html else doc.toHtml()).encode("utf-8")
-        buf = QByteArray()
-        dev = QBuffer(buf)
-        dev.open(QIODevice.OpenModeFlag.WriteOnly)
-        if suffix == ".odt":
-            w = QTextDocumentWriter(dev, QByteArray(b"ODF"))
-            if not w.write(doc):
-                raise ActionError("Qt could not write the ODT file")
-        else:
-            w = QPdfWriter(dev)
-            w.setPageSize(QPageSize(QPageSize.PageSizeId.A4))
-            w.setPageMargins(QMarginsF(18, 18, 18, 18), QPageLayout.Unit.Millimeter)
-            w.setTitle(p.stem)
-            w.setCreator("sk_files (SKAI)")
-            doc.print(w)
-            del w  # finishes the PDF
-        dev.close()
-        return bytes(buf)
+        try:
+            out = subprocess.run([sys.executable, "-I", str(RENDER_HELPER), suffix, p.stem],
+                                 input=content.encode("utf-8"), capture_output=True, timeout=120)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise ActionError(f"could not make the {suffix} file: {e}") from e
+        if out.returncode != 0 or not out.stdout:
+            err = out.stderr.decode("utf-8", "replace").strip().splitlines()
+            raise ActionError(f"could not make the {suffix} file: {err[-1] if err else 'no output'}")
+        return out.stdout
 
     def write_file(self, p: Path, content: str) -> None:
         if p.exists() and p.is_dir():
