@@ -12,7 +12,7 @@ import logging
 import sys
 from pathlib import Path
 
-from PyQt6.QtCore import QObject, QProcess, pyqtSignal
+from PyQt6.QtCore import QObject, QProcess, QTimer, pyqtSignal
 
 log = logging.getLogger(__name__)
 WORKER = Path(__file__).resolve().with_name("follow_worker.py")
@@ -38,13 +38,25 @@ class FolderFollower(QObject):
         super().__init__(parent)
         self.proc = QProcess(self)
         self.proc.readyReadStandardOutput.connect(self._read)
+        self.proc.finished.connect(self._ended)
         self._buf = b""
+        self._stopping = False
+        self._gave_up = False
 
     def start(self):
         self.proc.start(sys.executable, ["-I", str(WORKER)])
 
     def stop(self):
+        self._stopping = True
         self.proc.kill()
+
+    def _ended(self, code, _status):
+        """The worker stopped (e.g. the accessibility bus is gone): try again in 10 s."""
+        if self._stopping or self._gave_up:
+            return
+        err = bytes(self.proc.readAllStandardError()).decode("utf-8", "replace").strip().splitlines()
+        log.warning("folder follower stopped (%s): %s; retrying in 10 s", code, err[-1] if err else "")
+        QTimer.singleShot(10000, lambda: None if self._stopping else self.start())
 
     def wait(self, ms: int = 2000):
         self.proc.waitForFinished(ms)
@@ -55,6 +67,7 @@ class FolderFollower(QObject):
         for raw in lines:
             line = raw.decode("utf-8", "replace").strip()
             if line.startswith("UNAVAILABLE"):
+                self._gave_up = True  # missing library: retrying will not help
                 self.unavailable.emit(line[12:])
             elif line.startswith("/"):
                 self.folder.emit(line)
