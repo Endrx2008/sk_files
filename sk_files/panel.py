@@ -159,7 +159,10 @@ class Panel(Gtk.Box):
         }
         self.transcript.connect("style-updated", lambda *_: self._dim_info())
         self.transcript_sw = Gtk.ScrolledWindow()
-        self.transcript_sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        # AUTOMATIC, not NEVER: with NEVER the chat's minimum width grows with the column and it can no
+        # longer be made narrower; the text wraps, so a horizontal bar never shows anyway
+        self.transcript_sw.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        self.transcript_sw.set_min_content_width(200)
         self.transcript_sw.add(self.transcript)
         frame.add(self.transcript_sw)
         self.pack_start(frame, True, True, 0)
