@@ -9,9 +9,13 @@ Works on Debian and Arch, in every Skorpion session (Cinnamon, i3, Hyprland): it
 separate window. Other file managers (pcmanfm, pcmanfm-qt, Thunar, Dolphin, Nautilus) cannot host a side
 panel, which is why Skorpion uses Nemo for this.
 
-## Install
+## Versions in Skorpion OS
 
-In Skorpion OS it is already there. Elsewhere:
+Skorpion OS includes sk_files, but each ISO carries the version that was ready when the ISO was built,
+so the one in this repository may be newer. The updates reach Skorpion OS with its next version; you
+can also install the latest release yourself at any time, as described below.
+
+## Install
 
 ```sh
 sh install-deps.sh     # Nemo + nemo-python, GTK 3, requests, PyQt6, pdftotext, pkexec (apt or pacman)
