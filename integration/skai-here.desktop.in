@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Action
+Name=SKAI here
+Tooltip=SKAI here
+Icon=system-search
+Profiles=folder;file;
+
+[X-Action-Profile folder]
+Name=SKAI here
+MimeTypes=inode/directory;
+SelectionCount=1
+Exec=python3 "@MAIN@" %f
+
+[X-Action-Profile file]
+Name=SKAI here
+MimeTypes=all/allfiles;
+SelectionCount=1
+Exec=python3 "@MAIN@" %d
