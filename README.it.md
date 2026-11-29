@@ -1,4 +1,4 @@
-# sk_files — SKAI per il file manager
+# sk_files: SKAI per il file manager
 
 Un plugin di [Skorpion OS](https://github.com/Endrx2008/skorpion_os) per **Nemo**, il file manager: ogni
 finestra di Nemo ha una colonna **SKAI** a destra dell'elenco dei file: una chat che lavora sempre nella
@@ -33,14 +33,14 @@ Senza Nemo lo stesso pannello si apre in una finestra sua: `python3 main.py CART
 
 Ha l'aspetto del resto di Nemo (tema di sistema, chiaro o scuro); solo il nome SKAI è arancio Skorpion.
 
-- **Intestazione** — la cartella che Nemo mostra. Quando apri un'altra cartella in Nemo il pannello la
+- **Intestazione**: la cartella che Nemo mostra. Quando apri un'altra cartella in Nemo il pannello la
   segue; il cambio si vede solo qui, mai nella chat.
-- **Chat** — scrivi nel riquadro (Invio va a capo, **Ctrl+Invio** invia, come negli altri plugin
+- **Chat**: scrivi nel riquadro (Invio va a capo, **Ctrl+Invio** invia, come negli altri plugin
   SKAI): "metti le foto in una cartella", "fai una lista della spesa in spesa.md", "riassumi
   report.txt in riassunto.pdf", "dove ho scritto del budget?", "elimina i file .tmp". Dopo ogni
   risposta una riga attenuata dice cosa è successo davvero ("Done", "Did not happen" o "No files were
   changed").
-- **Impostazioni** (pulsante menu nell'intestazione) — cosa può fare SKAI, il modello in uso, New
+- **Impostazioni** (pulsante menu nell'intestazione): cosa può fare SKAI, il modello in uso, New
   conversation.
 
 Più passi stanno in una risposta sola e girano in ordine, ognuno usando quello che hanno fatto i
@@ -91,7 +91,7 @@ si gestiscono con SKAI Manager (Alt + F9). Quanti dati passa al modello dipende 
 | Modello | Contesto | Elenco cartella | Testo di un file | Letture prima di agire | Azioni per risposta |
 |---|---|---|---|---|---|
 | piccolo (< 4B) | 4k | 40 nomi, 1 livello di sottocartelle | 1 500 caratteri | 1 | 3 |
-| medio (4–10B) | 8k | 150 nomi, 2 livelli | 6 000 caratteri | 2 | 5 |
+| medio (4-10B) | 8k | 150 nomi, 2 livelli | 6 000 caratteri | 2 | 5 |
 | grande (≥ 10B) | 16k | 400 nomi, 4 livelli | 12 000 caratteri | 3 | 10 |
 
 I modelli piccoli ricevono istruzioni brevi con esempi; quelli medi e grandi tutte le azioni e possono

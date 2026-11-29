@@ -1,4 +1,4 @@
-# sk_files — SKAI for the file manager
+# sk_files: SKAI for the file manager
 
 A plugin of [Skorpion OS](https://github.com/Endrx2008/skorpion_os) for **Nemo**, the file manager: every
 Nemo window gets a **SKAI** column on the right of the file view: one chat that always works in the
@@ -32,14 +32,14 @@ Without Nemo the same panel opens in a window of its own: `python3 main.py FOLDE
 
 It looks like the rest of Nemo (system theme, light or dark); only the name SKAI is Skorpion orange.
 
-- **Header** — the folder Nemo shows. When you open another folder in Nemo the panel follows it; the
+- **Header**: the folder Nemo shows. When you open another folder in Nemo the panel follows it; the
   change shows here only, never in the chat.
-- **Chat** — write in the box (Enter makes a new line, **Ctrl+Enter** sends, like the other SKAI
+- **Chat**: write in the box (Enter makes a new line, **Ctrl+Enter** sends, like the other SKAI
   plugins): "put the photos in a folder", "make a shopping list in shopping.md", "summarise
   report.txt into summary.pdf", "where did I write about the budget?", "delete the .tmp files".
   After every answer a dimmed line says what really happened ("Done", "Did not happen", or
   "No files were changed").
-- **Settings** (menu button in the header) — what SKAI may do, the model in use, New conversation.
+- **Settings** (menu button in the header): what SKAI may do, the model in use, New conversation.
 
 Several steps go in one answer and run in order, each using what the earlier ones made: "create
 notes.md, put it in docs/ and rename old.txt" is done in one go (up to 3 actions with a small model,
@@ -88,7 +88,7 @@ Models are managed with SKAI Manager (Alt + F9). How much it gives the model dep
 | Model | Context | Folder list | Text of one file | Lookups before acting | Actions per answer |
 |---|---|---|---|---|---|
 | small (< 4B) | 4k | 40 names, 1 subfolder level | 1 500 characters | 1 | 3 |
-| medium (4–10B) | 8k | 150 names, 2 levels | 6 000 characters | 2 | 5 |
+| medium (4-10B) | 8k | 150 names, 2 levels | 6 000 characters | 2 | 5 |
 | large (≥ 10B) | 16k | 400 names, 4 levels | 12 000 characters | 3 | 10 |
 
 Small models get a short prompt with examples; medium and large ones get every action and may first
