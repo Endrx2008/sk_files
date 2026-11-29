@@ -1,9 +1,9 @@
 # sk_files — SKAI for the file manager
 
 A plugin of [Skorpion OS](https://github.com/Endrx2008/skorpion_os) for **Nemo**, the file manager: every
-Nemo window gets a **SKAI** column on the right of the file view, and the column always works in the
-folder the window shows. From there SKAI creates, edits, finds and tidies the files of that folder; you
-can also edit files yourself and search without the AI. *Italiano: [README.it.md](README.it.md).*
+Nemo window gets a **SKAI** column on the right of the file view: one chat that always works in the
+folder the window shows. Ask in plain words and SKAI tidies, creates, finds or deletes files there, one
+or hundreds at a time. *Italiano: [README.it.md](README.it.md).*
 
 Works on Debian and Arch, in every Skorpion session (Cinnamon, i3, Hyprland): it is part of Nemo, not a
 separate window. Other file managers (pcmanfm, pcmanfm-qt, Thunar, Dolphin, Nautilus) cannot host a side
@@ -26,27 +26,37 @@ Without Nemo the same panel opens in a window of its own: `python3 main.py FOLDE
 
 ## The panel
 
-- **Chat** — ask SKAI in plain words: "make a shopping list in shopping.md", "summarise report.txt into
-  summary.pdf", "where did I write about the budget?", "rename all photos to 2026-…".
-- **Editor** — open, edit and save text files (Ctrl+S), make new ones, **Export PDF**. PDF and ODT files
-  open as read-only text. What is open in the editor is shown to SKAI too.
-- **Search** — by name or by words inside the files, in all subfolders, without the AI. Double click a
-  result to open it.
+It looks like the rest of Nemo (system theme, light or dark); only the name SKAI is Skorpion orange.
+
+- **Header** — the folder Nemo shows. When you open another folder in Nemo the panel follows it; the
+  change shows here only, never in the chat.
+- **Chat** — "put the photos in a folder", "make a shopping list in shopping.md", "summarise
+  report.txt into summary.pdf", "where did I write about the budget?", "delete the .tmp files".
+  After every answer a dimmed line says what really happened ("Done", "Did not happen", or
+  "No files were changed").
+- **Settings** (menu button in the header) — what SKAI may do, the model in use, New conversation.
+
+SKAI can work on single files or on groups: "every `*.jpg` into `photos/`" is one action, so even a small
+model can tidy hundreds of files. Moving more than 10 files at once shows the whole list and asks first;
+deleting always asks (one file or a group); replacing the content of a file shows the old and new text and
+asks. **No** is always the default.
+
+SKAI may ask to open a subfolder to work better inside it: a **Go to …** button appears in the chat, and
+Nemo opens it only when you press it; then SKAI goes on with the task there. It cannot go back up or out:
+that is up to you.
 
 SKAI can make `.txt`, `.md`, `.pdf`, `.odt`, `.html`, `.csv`, `.json` and any other text file. PDF, ODT
-and HTML are made from Markdown by Qt: no extra program needed. Word/Excel files are not made.
+and HTML are made from Markdown by Qt in a separate process. Word/Excel files are not made.
 
-## Flags
+## What SKAI may do
 
-| Flag | Off (default) / On |
+| Setting | Off (default) / On |
 |---|---|
-| **Subfolders** | SKAI sees and changes only the open folder / also everything below it |
-| **Read contents** | (on by default) SKAI reads inside the files / only sees their names |
-| **Hidden files** | names starting with `.` are invisible to SKAI / visible |
-| **Delete** | SKAI cannot delete / may delete, always after a Yes/No window (No is the default) |
-| **Web** | no internet / SKAI may search DuckDuckGo |
-
-Replacing the content of a file that exists always asks first, with the old and new text.
+| **Work in the subfolders too** | only the open folder / also everything below it |
+| **Read what is inside the files** | (on by default) SKAI reads inside the files / only sees their names |
+| **See hidden files** | names starting with `.` are invisible to SKAI / visible |
+| **Delete files** | SKAI cannot delete / may delete, always after a Yes/No window |
+| **Search the web** | no internet / SKAI may search DuckDuckGo |
 
 ## Protected folders
 
@@ -79,26 +89,25 @@ the chat then shows what was really done and what did not happen.
 When SKAI_ Memory is installed (it comes with the `sk-notes` package) sk_files reads what the other SKAI
 apps know and records each exchange in its own notes (`plugins/sk_files`).
 
-Settings (the flags, the width of the column) are in `~/.config/sk_files/settings.json`, the log in
+Settings (what SKAI may do, the width of the column) are in `~/.config/sk_files/settings.json`, the log in
 `~/.cache/sk_files/sk_files.log`.
 
 ## Themes
 
-The panel uses the Skorpion colours, dark or light like the launcher and SKAI Manager
-(`~/.config/pylauncher_settings/theme_config.json`), and switches at once when that theme changes.
-Only the panel is styled: the rest of Nemo keeps its own theme.
+The panel uses the system GTK theme, like Nemo: if you switch Nemo (or the desktop) to dark or light, the
+panel follows. Only the name SKAI keeps the Skorpion orange.
 
 ## Files
 
 | File | What it is |
 |---|---|
-| `nemo/sk_files_nemo.py` | the Nemo extension: places the column, tells it the folder |
-| `sk_files/panel.py` | the panel (GTK 3): Chat, Editor, Search, flags, lock |
+| `nemo/sk_files_nemo.py` | the Nemo extension: places the column, tells it the folder, opens a subfolder on Go to |
+| `sk_files/panel.py` | the panel (GTK 3): header, chat, settings, lock, approvals |
 | `main.py` | the same panel in a window of its own (without Nemo) |
 | `sk_files/agent.py` | one SKAI turn: JSON actions, checks, lookup rounds |
 | `sk_files/prompts.py` | what SKAI is told, by model size |
 | `sk_files/budget.py` | the limits of each model size |
-| `sk_files/fsops.py`, `render_helper.py` | files: rules, reading, writing, search; PDF/ODT/HTML made by Qt in its own process |
+| `sk_files/fsops.py`, `render_helper.py` | files: rules, groups (`*.jpg`), reading, writing, search; PDF/ODT/HTML made by Qt in its own process |
 | `sk_files/guard.py`, `root_helper.py` | protected folders and the root helper |
 | `sk_files/ollama.py`, `web.py`, `config.py`, `theme.py` | Ollama, DuckDuckGo, settings, colours |
 | `integration/`, `install.sh`, `install-deps.sh` | menu entry, installation, packages |

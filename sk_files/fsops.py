@@ -271,6 +271,29 @@ class Workspace:
             return 1
         return sum(len(files) + len(dirs) for _, dirs, files in os.walk(p))
 
+    # ── groups of files ─────────────────────────────────────────────────────
+    MAX_GROUP = 5000
+
+    def glob(self, pattern: str) -> list[Path]:
+        """Files (not folders) matching a pattern such as "*.jpg" or "photos/*.png"; "**" reaches every
+        subfolder (only with the Subfolders flag). Every match passes the same rules as a single path."""
+        pattern = (pattern or "").strip()
+        if not pattern or pattern.startswith("/") or ".." in Path(pattern).parts:
+            raise ActionError(f"'{pattern}' is not a pattern inside the open folder")
+        if ("**" in pattern or "/" in pattern) and not self.settings.subfolders:
+            raise ActionError(f"'{pattern}' reaches into subfolders: turn on the Subfolders flag to allow it")
+        out = []
+        for p in sorted(self.folder.glob(pattern)):
+            if p.is_dir() or p.is_symlink():
+                continue
+            try:
+                out.append(self.check(str(p)))
+            except ActionError:
+                continue  # hidden, protected or outside: skipped, like in the folder list
+            if len(out) > self.MAX_GROUP:
+                raise ActionError(f"'{pattern}' matches more than {self.MAX_GROUP} files: use a narrower pattern")
+        return out
+
     # ── search ───────────────────────────────────────────────────────────────
     def search(self, query: str, contents: bool, max_hits: int, start: Path | None = None) -> list[str]:
         """'path' or 'path:line: text' for names (and, with contents, lines) that contain the query."""

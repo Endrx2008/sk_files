@@ -42,8 +42,6 @@ def log_file() -> Path:
 
 # Written by SKAI Manager and the setup wizard: the Ollama every Skorpion app uses.
 SUITE_SETTINGS_FILE = _xdg("XDG_CONFIG_HOME", ".config") / "skorpion-suite" / "settings.json"
-# Dark/light, shared with the launcher and SKAI Manager.
-THEME_FILE = Path.home() / ".config" / "pylauncher_settings" / "theme_config.json"
 DEFAULT_OLLAMA_HOST = "http://localhost:11434"
 
 
@@ -80,14 +78,6 @@ def suite_ollama() -> tuple[str, str]:
         data = {}
     host = str(data.get("ollama_host") or DEFAULT_OLLAMA_HOST).rstrip("/")
     return host, str(data.get("ollama_model") or "")
-
-
-def load_theme() -> str:
-    try:
-        theme = json.loads(THEME_FILE.read_text(encoding="utf-8")).get("theme", "dark")
-        return theme if theme in ("dark", "light") else "dark"
-    except Exception:
-        return "dark"
 
 
 def setup_logging() -> None:

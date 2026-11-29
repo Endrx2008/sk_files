@@ -27,8 +27,10 @@ except ImportError:
     _bridge = None
 
 _SYNONYMS = {"write": "create", "new": "create", "make": "create", "rename": "move", "remove": "delete",
-             "rm": "delete", "find": "search", "ls": "list", "show": "open", "update": "edit",
-             "modify": "edit", "makedir": "mkdir", "folder": "mkdir", "cat": "read"}
+             "rm": "delete", "find": "search", "ls": "list", "update": "edit", "modify": "edit",
+             "makedir": "mkdir", "folder": "mkdir", "cat": "read", "cd": "enter", "go": "enter", "open": "enter",
+             "enter_folder": "enter", "move_all": "move_many", "mv_many": "move_many",
+             "delete_all": "delete_many", "remove_many": "delete_many", "rm_many": "delete_many"}
 _PATH_KEYS = ("path", "name", "file", "filename", "folder")
 
 
@@ -41,6 +43,7 @@ class Change:
     to: Path | None = None          # move
     overwrites: bool = False        # create/edit on a file that exists: ask first
     old_text: str = ""              # what is replaced (for the confirmation)
+    files: list = field(default_factory=list)  # move_many / delete_many: the files of the group
 
 
 @dataclass
@@ -80,7 +83,8 @@ def parse(text: str):
     return str(reply or "").strip(), [a for a in actions if isinstance(a, dict)]
 
 
-_KNOWN = {"create", "edit", "move", "mkdir", "delete", "open", "read", "search", "list", "web"} | set(_SYNONYMS)
+_KNOWN = {"create", "edit", "move", "mkdir", "delete", "read", "search", "list", "web", "enter", "move_many",
+          "delete_many"} | set(_SYNONYMS)
 
 
 def _salvage(data) -> list[dict]:
@@ -96,8 +100,8 @@ def _salvage(data) -> list[dict]:
             if "type" in x and str(x["type"]).lower() in _KNOWN:
                 found.append(x)
                 return
-            if any(k in x for k in ("path", "from", "query")):
-                kinds = [v for k, v in x.items() if k not in ("path", "content", "from", "to", "query", "reply")
+            if any(k in x for k in ("path", "from", "query", "pattern")):
+                kinds = [v for k, v in x.items() if k not in ("path", "content", "from", "to", "query", "reply", "pattern")
                          and isinstance(v, str) and v.lower() in _KNOWN]
                 if kinds:
                     found.append({k: v for k, v in x.items() if k != "reply"} | {"type": kinds[0]})
@@ -169,7 +173,7 @@ class Agent:
             t = a["type"]
             try:
                 if t not in allowed:
-                    if t == "delete":
+                    if t in ("delete", "delete_many"):
                         raise ActionError("deleting is turned off (Delete flag)")
                     if t == "read":
                         raise ActionError("reading file contents is turned off (Read contents flag)")
@@ -196,6 +200,25 @@ class Agent:
         return lookups, changes, errors
 
     def _check_change(self, t: str, a: dict) -> Change:
+        if t == "enter":
+            return self._check_enter(a.get("path"))
+        if t in ("move_many", "delete_many"):
+            pattern = str(a.get("pattern") or a.get("path") or a.get("from") or "")
+            files = self.ws.glob(pattern)
+            if not files:
+                raise ActionError(f"{t}: nothing matches '{pattern}'")
+            if t == "delete_many":
+                return Change("delete_many", self.ws.folder, files=files)
+            dest = self.ws.check(str(a.get("to") or ""))
+            if dest.exists() and not dest.is_dir():
+                raise ActionError(f"move_many: '{a.get('to')}' is a file, not a folder")
+            files = [f for f in files if f.parent != dest]
+            if not files:
+                raise ActionError(f"move_many: every file of '{pattern}' is already in '{a.get('to')}'")
+            clash = [f.name for f in files if (dest / f.name).exists()]
+            if clash:
+                raise ActionError(f"move_many: '{a.get('to')}' already has {', '.join(clash[:5])}")
+            return Change("move_many", self.ws.folder, to=dest, files=files)
         if t == "move":
             src = self.ws.check(a.get("from"))
             dst = self.ws.check(a.get("to"))
@@ -213,10 +236,6 @@ class Agent:
             if not p.exists():
                 raise ActionError(f"delete: '{a.get('path')}' does not exist")
             return Change("delete", p)
-        if t == "open":
-            if not p.is_file():
-                raise ActionError(f"open: '{a.get('path')}' is not an existing file")
-            return Change("open", p)
         # create / edit
         if p.is_dir():
             raise ActionError(f"{t}: '{a.get('path')}' is a folder")
@@ -244,6 +263,23 @@ class Agent:
         if p.suffix.lower() in REFUSED_FORMATS:
             raise ActionError(f"{t}: {p.suffix} files cannot be made here: use .odt, .pdf, .md or .txt")
         return Change(t, p, content=content, overwrites=p.exists(), old_text=old_text)
+
+    def _check_enter(self, raw) -> Change:
+        """A request to open a subfolder of the open folder (never a way up or out)."""
+        from .guard import protection_reason, resolve
+        if not isinstance(raw, str) or not raw.strip():
+            raise ActionError("enter: the subfolder is missing")
+        p = resolve(self.ws.folder / raw.strip())
+        if self.ws.folder not in p.parents:
+            raise ActionError(f"enter: '{raw}' is not a subfolder of the open folder (going up is for the user)")
+        if not p.is_dir():
+            raise ActionError(f"enter: '{raw}' is not an existing folder")
+        parts = Path(self.ws.rel(p)).parts
+        if any(x.startswith(".") for x in parts) and not self.ws.settings.hidden_files:
+            raise ActionError(f"enter: '{raw}' is hidden (Hidden files flag)")
+        if protection_reason(p) and not self.ws.root.active:
+            raise ActionError(f"enter: '{raw}' is protected")
+        return Change("enter", p)
 
     # ── lookups ──────────────────────────────────────────────────────────────
     def run_lookup(self, a: dict) -> str:

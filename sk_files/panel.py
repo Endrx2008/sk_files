@@ -2,30 +2,31 @@
 # Licensed under GNU GPL v3 or later — see the LICENSE file or <https://www.gnu.org/licenses/>
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The SKAI panel (GTK 3): the column on the right of every Nemo window, or a window of its own
-(python3 main.py FOLDER). Tabs: Chat (SKAI), Editor, Search. The model runs in a thread; every
-widget, popup and file change happens in the GTK main thread."""
+(python3 main.py FOLDER). It looks like the rest of Nemo (system theme) and is one chat: SKAI tidies,
+creates and deletes files of the folder Nemo shows (and of its subfolders, with the flag). Folder
+changes show only in the header, never in the chat. SKAI may ask to open a subfolder; going back up is
+for the user. The model runs in a thread; every widget, popup and file change in the GTK main thread."""
 
 from __future__ import annotations
 
 import logging
 import threading
 import time
-from dataclasses import replace
 from pathlib import Path
 
 import gi
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
-from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
+from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 
 from . import budget as budget_mod  # noqa: E402
-from . import ollama, prompts  # noqa: E402
+from . import ollama  # noqa: E402
 from .agent import Agent, Change, Plan  # noqa: E402
-from .config import THEME_FILE, Settings, load_theme, suite_ollama  # noqa: E402
+from .config import Settings, suite_ollama  # noqa: E402
 from .fsops import ActionError, Workspace  # noqa: E402
 from .guard import RootError, RootSession, protection_reason, resolve  # noqa: E402
-from .theme import colours, css  # noqa: E402
+from .theme import ACCENT, css  # noqa: E402
 
 log = logging.getLogger(__name__)
 
@@ -33,37 +34,24 @@ AI_UNAVAILABLE_TITLE = "AI unavailable"
 AI_UNAVAILABLE_MESSAGE = ("AI features are disabled.\n"
                           "It looks like you turned off AI in the SKAI settings.\n"
                           "Without a selected model, SKAI cannot function.")
-EDITOR_LIMIT = 5 * 1024 * 1024
+ASK_ABOVE = 10  # moving more files than this at once asks first (deleting always asks)
 
-# ── theme: one CSS provider for the whole process, reloaded when the launcher theme changes ─────
 _provider: Gtk.CssProvider | None = None
-_monitor = None
-_panels: list = []
-
-
-def _load_css():
-    _provider.load_from_data(css(load_theme()).encode("utf-8"))
-    for p in list(_panels):
-        p.on_theme_changed()
 
 
 def install_theme():
-    global _provider, _monitor
+    """A few rules only (the Skorpion orange on the title): everything else is the system theme."""
+    global _provider
     if _provider is not None:
         return
     _provider = Gtk.CssProvider()
-    _load_css()
+    _provider.load_from_data(css().encode("utf-8"))
     screen = Gdk.Screen.get_default()
     if screen is not None:
-        Gtk.StyleContext.add_provider_for_screen(screen, _provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
-    try:
-        THEME_FILE.parent.mkdir(parents=True, exist_ok=True)
-        _monitor = Gio.File.new_for_path(str(THEME_FILE)).monitor_file(Gio.FileMonitorFlags.NONE, None)
-        _monitor.connect("changed", lambda *a: GLib.timeout_add(200, lambda: _load_css() and False))
-    except GLib.Error as e:
-        log.info("theme file not watched: %s", e)
+        Gtk.StyleContext.add_provider_for_screen(screen, _provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
 
+# ── background work ─────────────────────────────────────────────────────────────────────────────
 _jobs = 0
 
 
@@ -100,172 +88,127 @@ def run_in_thread(fn, ok, fail):
     threading.Thread(target=work, daemon=True).start()
 
 
-def _button(label: str, cb, primary: bool = False, tip: str = "") -> Gtk.Button:
-    b = Gtk.Button(label=label)
-    b.connect("clicked", lambda *_: cb())
-    if primary:
-        b.get_style_context().add_class("skai-primary")
-    if tip:
-        b.set_tooltip_text(tip)
-    return b
-
-
-def _scrolled(child, height: int = -1) -> Gtk.ScrolledWindow:
-    sw = Gtk.ScrolledWindow()
-    sw.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
-    sw.get_style_context().add_class("skai-box")
-    if height > 0:
-        sw.set_size_request(-1, height)
-    sw.add(child)
-    return sw
-
-
 class Panel(Gtk.Box):
-    def __init__(self, folder: Path):
+    def __init__(self, folder: Path, navigate=None):
+        """navigate(path): make the file manager show a subfolder (None: the panel switches by itself)."""
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         install_theme()
-        self.get_style_context().add_class("skai")
+        self.get_style_context().add_class("skai-panel")
+        self.set_border_width(6)
+        self.navigate = navigate
         self.settings = Settings.load()
         self.root = RootSession()
         self.ws = Workspace(folder, self.settings, self.root)
         self.host, self._wanted_model = suite_ollama()
         self.agent: Agent | None = None
         self.budget = budget_mod.SMALL
-        self.editor_path: Path | None = None
         self.thinking = False
         self._pending_folder: Path | None = None
+        self._continue: tuple[Path, str] | None = None  # after "Go to": the folder and the task to go on with
         self._question = ""
         self._build()
-        self.set_folder(folder, announce=False)
+        self.set_folder(folder)
+        self._greet()
         self._connect_model()
-        _panels.append(self)
         self.connect("destroy", self._on_destroy)
         self.show_all()
         self._refresh_lock()
 
     # ── layout ───────────────────────────────────────────────────────────────
     def _build(self):
-        top = Gtk.Box(spacing=6)
-        self.title = Gtk.Label(label="SKAI", xalign=0)
-        self.title.get_style_context().add_class("skai-title")
+        head = Gtk.Box(spacing=6)
+        self.title = Gtk.Label(xalign=0)
         self.title.set_ellipsize(Pango.EllipsizeMode.END)
-        top.pack_start(self.title, True, True, 0)
-        top.pack_start(_button("Folder…", self._choose_folder, tip="Work in another folder"), False, False, 0)
-        self.pack_start(top, False, False, 0)
+        head.pack_start(self.title, True, True, 0)
+        gear = Gtk.MenuButton()
+        theme = Gtk.IconTheme.get_default()
+        icon = next((n for n in ("open-menu-symbolic", "emblem-system-symbolic", "preferences-system-symbolic",
+                                 "open-menu") if theme.has_icon(n)), "open-menu-symbolic")
+        gear.set_image(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.BUTTON))
+        gear.set_tooltip_text("SKAI settings")
+        gear.set_relief(Gtk.ReliefStyle.NONE)
+        gear.set_popover(self._build_settings(gear))
+        head.pack_start(gear, False, False, 0)
+        self.pack_start(head, False, False, 0)
 
         self.path_label = Gtk.Label(xalign=0)
-        self.path_label.get_style_context().add_class("skai-muted")
+        self.path_label.get_style_context().add_class("dim-label")
         self.path_label.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
         self.pack_start(self.path_label, False, False, 0)
 
-        self.lock_bar = Gtk.Box(spacing=6)
+        self.lock_bar = Gtk.InfoBar()
         self.lock_bar.set_no_show_all(True)  # Nemo calls show_all() on the column: we decide when it shows
         self.lock_text = Gtk.Label(xalign=0, wrap=True)
-        self.lock_btn = _button("Unlock…", self._toggle_root)
-        self.lock_bar.pack_start(self.lock_text, True, True, 0)
-        self.lock_bar.pack_start(self.lock_btn, False, False, 0)
+        self.lock_bar.get_content_area().add(self.lock_text)
+        self.lock_btn = self.lock_bar.add_button("Unlock…", 1)
+        self.lock_bar.connect("response", lambda *_: self._toggle_root())
         self.pack_start(self.lock_bar, False, False, 0)
 
-        self.flag_boxes = {}
-        rows = [Gtk.Box(spacing=10), Gtk.Box(spacing=10)]
-        for key, label, tip, row in (
-            ("subfolders", "Subfolders", "SKAI may see and change the subfolders too", 0),
-            ("read_contents", "Read contents", "SKAI may read what is inside the files", 0),
-            ("hidden_files", "Hidden files", "SKAI may see names that start with a dot", 0),
-            ("allow_delete", "Delete", "SKAI may delete (it always asks you first)", 1),
-            ("web_search", "Web", "SKAI may search the internet (DuckDuckGo)", 1),
-        ):
-            box = Gtk.CheckButton(label=label)
-            box.set_tooltip_text(tip)
-            box.set_active(bool(getattr(self.settings, key)))
-            box.connect("toggled", lambda b, k=key: self._set_flag(k, b.get_active()))
-            rows[row].pack_start(box, False, False, 0)
-            self.flag_boxes[key] = box
-        for r in rows:
-            self.pack_start(r, False, False, 0)
-
-        self.model_label = Gtk.Label(label="Connecting to Ollama…", xalign=0, wrap=True)
-        self.model_label.get_style_context().add_class("skai-muted")
-        self.pack_start(self.model_label, False, False, 0)
-
-        self.tabs = Gtk.Notebook()
-        self.tabs.append_page(self._build_chat(), Gtk.Label(label="Chat"))
-        self.tabs.append_page(self._build_editor(), Gtk.Label(label="Editor"))
-        self.tabs.append_page(self._build_search(), Gtk.Label(label="Search"))
-        self.pack_start(self.tabs, True, True, 0)
-
-    def _build_chat(self):
-        v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        v.set_border_width(4)
+        frame = Gtk.Frame()
+        frame.set_shadow_type(Gtk.ShadowType.IN)
         self.transcript = Gtk.TextView(editable=False, cursor_visible=False, wrap_mode=Gtk.WrapMode.WORD_CHAR)
-        self.transcript.set_left_margin(6)
-        self.transcript.set_right_margin(6)
+        for side in ("left", "right", "top", "bottom"):
+            getattr(self.transcript, f"set_{side}_margin")(8)
+        self.transcript.set_pixels_below_lines(2)
         buf = self.transcript.get_buffer()
-        self._tags = {name: buf.create_tag(name, weight=Pango.Weight.BOLD) for name in ("you", "SKAI", "system")}
-        self._tags["pre"] = buf.create_tag("pre", family="monospace")
-        self.on_theme_changed()
-        self.transcript_sw = _scrolled(self.transcript)
-        v.pack_start(self.transcript_sw, True, True, 0)
-        self.input = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR)
-        self.input.set_left_margin(4)
-        self.input.connect("key-press-event", self._input_key)
-        self.input.set_tooltip_text("Enter sends, Shift+Enter new line")
-        v.pack_start(_scrolled(self.input, 64), False, False, 0)
-        h = Gtk.Box(spacing=6)
-        self.btn_send = _button("Send", self._send, primary=True)
-        self.btn_stop = _button("Stop", self._stop)
-        self.btn_stop.set_sensitive(False)
-        h.pack_start(self.btn_send, False, False, 0)
-        h.pack_start(self.btn_stop, False, False, 0)
-        h.pack_end(_button("New conversation", self._new_conversation), False, False, 0)
-        v.pack_start(h, False, False, 0)
-        return v
+        self._tags = {
+            "SKAI": buf.create_tag("SKAI", weight=Pango.Weight.BOLD, foreground=ACCENT),
+            "you": buf.create_tag("you", weight=Pango.Weight.BOLD),
+            "info": buf.create_tag("info", style=Pango.Style.ITALIC, scale=0.92),
+            "pre": buf.create_tag("pre", family="monospace", scale=0.92),
+        }
+        self.transcript.connect("style-updated", lambda *_: self._dim_info())
+        self.transcript_sw = Gtk.ScrolledWindow()
+        self.transcript_sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.transcript_sw.add(self.transcript)
+        frame.add(self.transcript_sw)
+        self.pack_start(frame, True, True, 0)
 
-    def _build_editor(self):
-        v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        v.set_border_width(4)
-        self.editor_label = Gtk.Label(label="No file open", xalign=0)
-        self.editor_label.get_style_context().add_class("skai-muted")
-        self.editor_label.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
-        v.pack_start(self.editor_label, False, False, 0)
-        self.editor = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR, monospace=True)
-        self.editor.get_style_context().add_class("skai-editor")
-        self.editor.set_sensitive(False)
-        self.editor.connect("key-press-event", self._editor_key)
-        v.pack_start(_scrolled(self.editor), True, True, 0)
-        h = Gtk.Box(spacing=4)
-        for text, cb in (("Open…", self._open_dialog), ("New…", self._new_file), ("Save", self._save),
-                         ("Export PDF", self._export_pdf), ("Close", self._close_file)):
-            h.pack_start(_button(text, cb), False, False, 0)
-        v.pack_start(h, False, False, 0)
-        return v
+        bottom = Gtk.Box(spacing=6)
+        self.input = Gtk.Entry(placeholder_text="Ask SKAI…")
+        self.input.connect("activate", lambda *_: self._send())
+        bottom.pack_start(self.input, True, True, 0)
+        self.btn_send = Gtk.Button(label="Send")
+        self.btn_send.get_style_context().add_class("suggested-action")
+        self.btn_send.connect("clicked", lambda *_: self._stop() if self.thinking else self._send())
+        bottom.pack_start(self.btn_send, False, False, 0)
+        self.pack_start(bottom, False, False, 0)
 
-    def _build_search(self):
-        v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        v.set_border_width(4)
-        h = Gtk.Box(spacing=4)
-        self.search_field = Gtk.Entry(placeholder_text="Name or words…")
-        self.search_field.connect("activate", lambda *_: self._search())
-        h.pack_start(self.search_field, True, True, 0)
-        h.pack_start(_button("Search", self._search), False, False, 0)
-        v.pack_start(h, False, False, 0)
-        self.search_inside = Gtk.CheckButton(label="Also inside files (all subfolders)")
-        self.search_inside.set_active(True)
-        v.pack_start(self.search_inside, False, False, 0)
-        self.results = Gtk.ListBox()
-        self.results.connect("row-activated", self._open_result)
-        v.pack_start(_scrolled(self.results), True, True, 0)
-        hint = Gtk.Label(label="Double click a result to open it in the editor.", xalign=0)
-        hint.get_style_context().add_class("skai-muted")
-        v.pack_start(hint, False, False, 0)
-        return v
+    def _build_settings(self, relative_to) -> Gtk.Popover:
+        pop = Gtk.Popover(relative_to=relative_to)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        box.set_border_width(10)
+        head = Gtk.Label(xalign=0)
+        head.set_markup("<b>What SKAI may do</b>")
+        box.pack_start(head, False, False, 0)
+        self.flag_boxes = {}
+        for key, label in (
+            ("subfolders", "Work in the subfolders too"),
+            ("read_contents", "Read what is inside the files"),
+            ("hidden_files", "See hidden files"),
+            ("allow_delete", "Delete files (always asks first)"),
+            ("web_search", "Search the web"),
+        ):
+            b = Gtk.CheckButton(label=label)
+            b.set_active(bool(getattr(self.settings, key)))
+            b.connect("toggled", lambda w, k=key: self._set_flag(k, w.get_active()))
+            box.pack_start(b, False, False, 0)
+            self.flag_boxes[key] = b
+        box.pack_start(Gtk.Separator(), False, False, 4)
+        self.model_label = Gtk.Label(label="Connecting to Ollama…", xalign=0, wrap=True, max_width_chars=34)
+        self.model_label.get_style_context().add_class("dim-label")
+        box.pack_start(self.model_label, False, False, 0)
+        new = Gtk.ModelButton(text="New conversation")
+        new.connect("clicked", lambda *_: self._new_conversation())
+        box.pack_start(new, False, False, 0)
+        box.show_all()
+        pop.add(box)
+        return pop
 
-    def on_theme_changed(self):
-        c = colours(load_theme())
-        if hasattr(self, "_tags"):
-            self._tags["you"].set_property("foreground", c["accent"])
-            self._tags["SKAI"].set_property("foreground", c["green"])
-            self._tags["system"].set_property("foreground", c["muted"])
+    def _dim_info(self):
+        c = self.transcript.get_style_context().get_color(Gtk.StateFlags.NORMAL)
+        c.alpha = 0.6
+        self._tags["info"].set_property("foreground-rgba", c)
 
     # ── small helpers ────────────────────────────────────────────────────────
     def _toplevel(self):
@@ -275,22 +218,23 @@ class Panel(Gtk.Box):
     def _message(self, title: str, text: str, kind=Gtk.MessageType.WARNING):
         d = Gtk.MessageDialog(transient_for=self._toplevel(), modal=True, message_type=kind,
                               buttons=Gtk.ButtonsType.OK, text=title)
-        d.get_style_context().add_class("skai")
         d.format_secondary_text(text)
         d.run()
         d.destroy()
 
-    def _confirm(self, title: str, text: str, details: str = "") -> bool:
+    def _confirm(self, title: str, text: str, details: str = "", details_label: str = "") -> bool:
         d = Gtk.MessageDialog(transient_for=self._toplevel(), modal=True, message_type=Gtk.MessageType.QUESTION,
                               buttons=Gtk.ButtonsType.YES_NO, text=title)
-        d.get_style_context().add_class("skai")
         d.format_secondary_text(text)
         d.set_default_response(Gtk.ResponseType.NO)
         if details:
-            exp = Gtk.Expander(label="Show the old and the new text")
+            exp = Gtk.Expander(label=details_label or "Details", expanded=True)
             tv = Gtk.TextView(editable=False, monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR)
             tv.get_buffer().set_text(details)
-            exp.add(_scrolled(tv, 220))
+            sw = Gtk.ScrolledWindow()
+            sw.set_size_request(380, 200)
+            sw.add(tv)
+            exp.add(sw)
             d.get_message_area().pack_end(exp, True, True, 0)
             exp.show_all()
         no = d.get_widget_for_response(Gtk.ResponseType.NO)
@@ -301,35 +245,24 @@ class Panel(Gtk.Box):
         log.info("confirm %r: %s", text, "yes" if yes else "no")
         return yes
 
-    @staticmethod
-    def _text(view: Gtk.TextView) -> str:
-        b = view.get_buffer()
-        return b.get_text(b.get_start_iter(), b.get_end_iter(), True)
-
     # ── folder, flags, lock ──────────────────────────────────────────────────
-    def set_folder(self, folder: Path, announce: bool = True):
+    def set_folder(self, folder: Path):
+        """Shown in the header only: folder changes never go into the chat."""
         folder = resolve(folder)
         if not folder.is_dir():
             folder = folder.parent if folder.parent.is_dir() else Path.home()
-        if folder == self.ws.folder and announce:
-            return
         self.ws.folder = folder
         log.info("folder: %s", folder)
-        self.title.set_text(f"SKAI · {folder.name or folder}")
+        self.title.set_markup(f"<span foreground='{ACCENT}' weight='bold'>SKAI</span>  "
+                              f"<b>{GLib.markup_escape_text(folder.name or str(folder))}</b>")
         self.path_label.set_text(str(folder))
         self.path_label.set_tooltip_text(str(folder))
         if self.agent:
-            self.agent.history.clear()
-        for row in self.results.get_children():
-            self.results.remove(row)
+            self.agent.history.clear()  # the old folder's talk would only confuse the model
         self._refresh_lock()
-        if not announce or not self._text(self.transcript).strip():
-            self._greet()
-        elif self.ws.folder_lock_reason():
-            self._say("system", f"Now in {folder} — locked ({self.ws.folder_lock_reason()}): "
-                                "press Unlock… to let SKAI work here.")
-        else:
-            self._say("system", f"Now in {folder}")
+        cont, self._continue = self._continue, None
+        if cont and cont[0] == folder and not self.ws.folder_lock_reason():
+            GLib.idle_add(lambda: self._ask(cont[1], echo=False) and False)
 
     def follow_folder(self, folder: Path):
         """The file manager shows another folder."""
@@ -341,15 +274,6 @@ class Panel(Gtk.Box):
             return
         self.set_folder(p)
 
-    def _choose_folder(self):
-        d = Gtk.FileChooserDialog(title="Work in folder", transient_for=self._toplevel(),
-                                  action=Gtk.FileChooserAction.SELECT_FOLDER)
-        d.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Choose", Gtk.ResponseType.OK)
-        d.set_current_folder(str(self.ws.folder))
-        if d.run() == Gtk.ResponseType.OK and d.get_filename():
-            self.set_folder(Path(d.get_filename()))
-        d.destroy()
-
     def _set_flag(self, key: str, on: bool):
         setattr(self.settings, key, on)
         try:
@@ -358,29 +282,25 @@ class Panel(Gtk.Box):
             log.warning("settings not saved: %s", e)
 
     def _refresh_lock(self):
-        ctx = self.lock_bar.get_style_context()
-        ctx.remove_class("skai-locked")
-        ctx.remove_class("skai-rooted")
         reason = protection_reason(self.ws.folder)
         if self.root.active:
-            ctx.add_class("skai-rooted")
-            self.lock_text.set_text("Unlocked with the root password")
+            self.lock_bar.set_message_type(Gtk.MessageType.INFO)
+            self.lock_text.set_text("Unlocked with the root password.")
             self.lock_btn.set_label("Lock again")
             self.lock_bar.show_all()
         elif reason:
-            ctx.add_class("skai-locked")
-            self.lock_text.set_text(f"Locked: {reason}")
+            self.lock_bar.set_message_type(Gtk.MessageType.WARNING)
+            self.lock_text.set_text(f"SKAI cannot work here: {reason}.")
             self.lock_btn.set_label("Unlock…")
             self.lock_bar.show_all()
         else:
             self.lock_bar.hide()
-        self._update_chat_enabled()
+        self._update_input()
 
     def _toggle_root(self):
         if self.root.active:
             self.root.stop()
             self._refresh_lock()
-            self._say("system", "Locked again: protected folders are closed to SKAI.")
             return
         self.lock_btn.set_sensitive(False)
         self.lock_text.set_text("Waiting for the root password…")
@@ -389,7 +309,6 @@ class Panel(Gtk.Box):
     def _unlocked(self, _):
         self.lock_btn.set_sensitive(True)
         self._refresh_lock()
-        self._say("system", "Unlocked until you press Lock again or close the window.")
 
     def _unlock_failed(self, e):
         self.lock_btn.set_sensitive(True)
@@ -408,31 +327,54 @@ class Panel(Gtk.Box):
         desc = {"small": "small model: short context, one step at a time",
                 "medium": "medium model: folder tree and parts of files",
                 "large": "large model: full tree, long files, several steps"}[self.budget.tier]
-        self.model_label.set_text(f"Model: {name} ({size}) · {desc}")
-        self._update_chat_enabled()
+        self.model_label.set_text(f"Model: {name} ({size})\n{desc}")
+        self._update_input()
 
     def _model_failed(self, e):
-        self.model_label.set_text("AI unavailable: Editor and Search still work.")
-        self._update_chat_enabled()
+        self.model_label.set_text("AI unavailable")
+        self._update_input()
         self._ai_error(e)
 
-    def _update_chat_enabled(self):
+    def _update_input(self):
         ok = self.agent is not None and not self.ws.folder_lock_reason()
-        self.input.set_sensitive(ok)
-        self.btn_send.set_sensitive(ok and not self.thinking)
+        self.input.set_sensitive(ok and not self.thinking)
+        self.btn_send.set_sensitive(ok or self.thinking)
+        ctx = self.btn_send.get_style_context()
+        if self.thinking:
+            self.btn_send.set_label("Stop")
+            ctx.remove_class("suggested-action")
+            ctx.add_class("destructive-action")
+        else:
+            self.btn_send.set_label("Send")
+            ctx.remove_class("destructive-action")
+            ctx.add_class("suggested-action")
 
     # ── chat ─────────────────────────────────────────────────────────────────
-    def _say(self, who: str, text: str, pre: bool = False):
+    def _say(self, who: str, text: str, style: str = ""):
+        """who: "SKAI", "you" or "" (a line of information, dimmed)."""
         buf = self.transcript.get_buffer()
-        end = buf.get_end_iter()
         if buf.get_char_count():
-            buf.insert(end, "\n\n")
-        buf.insert_with_tags(buf.get_end_iter(), who + "\n", self._tags.get(who, self._tags["system"]))
-        if pre:
-            buf.insert_with_tags(buf.get_end_iter(), text, self._tags["pre"])
+            buf.insert(buf.get_end_iter(), "\n\n")
+        if who:
+            buf.insert_with_tags(buf.get_end_iter(), who + "\n", self._tags[who])
+        tag = self._tags[style] if style else (None if who else self._tags["info"])
+        if tag is not None:
+            buf.insert_with_tags(buf.get_end_iter(), text, tag)
         else:
             buf.insert(buf.get_end_iter(), text)
         GLib.idle_add(self._scroll_down)
+
+    def _say_button(self, label: str, callback):
+        buf = self.transcript.get_buffer()
+        buf.insert(buf.get_end_iter(), "\n")
+        anchor = buf.create_child_anchor(buf.get_end_iter())
+        btn = Gtk.Button(label=label)
+        btn.get_style_context().add_class("suggested-action")
+        btn.connect("clicked", lambda b: (b.set_sensitive(False), callback()))
+        self.transcript.add_child_at_anchor(btn, anchor)
+        btn.show()
+        GLib.idle_add(self._scroll_down)
+        return btn
 
     def _scroll_down(self):
         adj = self.transcript_sw.get_vadjustment()
@@ -441,50 +383,39 @@ class Panel(Gtk.Box):
 
     def _greet(self):
         self.transcript.get_buffer().set_text("")
-        reason = self.ws.folder_lock_reason()
-        if reason:
-            self._say("SKAI", f"This folder is locked ({reason}). Press Unlock… and give the root password "
-                              "to let me work here.")
-        else:
-            self._say("SKAI", prompts.GREETING)
+        self._say("SKAI", "Hi, I'm SKAI. Tell me what to do with the files of this folder: tidy them, "
+                          "create new ones, find something or clean up.")
 
     def _new_conversation(self):
         if self.agent:
             self.agent.history.clear()
+        self._continue = None
         self._greet()
 
-    def _input_key(self, _w, ev):
-        if ev.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and not ev.state & Gdk.ModifierType.SHIFT_MASK:
-            self._send()
-            return True
-        return False
-
-    def _editor_context(self) -> str:
-        if not self.editor_path or not self.settings.read_contents:
-            return ""
-        try:
-            p = self.ws.check(str(self.editor_path))
-        except ActionError:
-            return ""
-        text = self._text(self.editor)
-        limit = self.budget.max_editor_chars
-        cut = text[:limit] + (f"\n[... cut at {limit} characters]" if len(text) > limit else "")
-        return f"File open in the editor: {self.ws.rel(p)}\n---\n{cut}\n---"
-
     def _send(self):
-        q = self._text(self.input).strip()
-        if not q or self.agent is None or self.thinking or self.ws.folder_lock_reason():
+        q = self.input.get_text().strip()
+        if not q:
             return
-        self.input.get_buffer().set_text("")
-        self._say("you", q)
-        self._say("system", "SKAI is thinking…")
-        self._question = q
+        self.input.set_text("")
+        self._ask(q, echo=True)
+
+    def _ask(self, q: str, echo: bool):
+        if self.agent is None or self.thinking or self.ws.folder_lock_reason():
+            return
+        if echo:
+            self._say("you", q)
+            self._question = q
         self.thinking = True
-        self.btn_stop.set_sensitive(True)
-        self._update_chat_enabled()
-        editor = self._editor_context()
+        self._update_input()
+        self._thinking_mark = self.transcript.get_buffer().get_char_count()
+        self._say("", "SKAI is thinking…")
         agent = self.agent
-        run_in_thread(lambda: agent.think(q, editor), self._plan_ready, self._plan_failed)
+        run_in_thread(lambda: agent.think(q), self._plan_ready, self._plan_failed)
+
+    def _drop_thinking_line(self):
+        buf = self.transcript.get_buffer()
+        start = buf.get_iter_at_offset(getattr(self, "_thinking_mark", buf.get_char_count()))
+        buf.delete(start, buf.get_end_iter())
 
     def _stop(self):
         if self.agent:
@@ -492,8 +423,8 @@ class Panel(Gtk.Box):
 
     def _turn_over(self):
         self.thinking = False
-        self.btn_stop.set_sensitive(False)
-        self._update_chat_enabled()
+        self._drop_thinking_line()
+        self._update_input()
         if self._pending_folder is not None:
             p, self._pending_folder = self._pending_folder, None
             GLib.idle_add(lambda: self.follow_folder(p) and False)
@@ -501,9 +432,8 @@ class Panel(Gtk.Box):
     def _plan_failed(self, e):
         self._turn_over()
         if getattr(e, "kind", "") == "cancelled":
-            self._say("system", "Stopped.")
+            self._say("", "Stopped.")
             return
-        self._say("system", "No answer (see the message).")
         self._ai_error(e)
 
     def _ai_error(self, e):
@@ -513,7 +443,7 @@ class Panel(Gtk.Box):
             self._message(AI_UNAVAILABLE_TITLE, AI_UNAVAILABLE_MESSAGE)
         elif kind == "model_missing":
             self._message("Model missing", f"The model {detail} is not installed in Ollama any more.\n"
-                          "Open SKAI Manager (Alt + F9), then press New conversation.")
+                          "Open SKAI Manager (Alt + F9), then start a new conversation.")
             self._connect_model()
         elif kind == "timeout":
             self._message("SKAI is too slow", f"The model stopped answering ({detail}).")
@@ -528,7 +458,11 @@ class Panel(Gtk.Box):
     def _plan_ready(self, plan: Plan):
         self._turn_over()
         done, not_done = [], []
+        enter = None
         for ch in plan.changes:
+            if ch.type == "enter":
+                enter = enter or ch
+                continue
             try:
                 ok, line = self._apply(ch)
                 (done if ok else not_done).append(line)
@@ -536,230 +470,101 @@ class Panel(Gtk.Box):
                 not_done.append(f"{ch.type} {self.ws.rel(ch.path)}: {e}")
         not_done += [f"refused: {p}" for p in plan.problems]
         reply = plan.reply or ("Done." if done and not not_done else "")
-        report = []
-        if done:
-            report.append("Done:\n- " + "\n- ".join(done))
-        if not_done:
-            report.append("Did NOT happen:\n- " + "\n- ".join(not_done))
         if reply:
             self._say("SKAI", reply)
+        report = []
+        if done:
+            report.append("Done:\n• " + "\n• ".join(done))
+        if not_done:
+            report.append("Did not happen:\n• " + "\n• ".join(not_done))
         if not plan.changes and not plan.notes:
             report.append("No files were changed.")  # the model may claim otherwise: this is what happened
         if report:
-            self._say("system", "\n".join(report))
+            self._say("", "\n".join(report))
         for n in plan.notes:
-            self._say("system", n[:4000], pre=True)
-        if not reply and not report and not plan.notes:
-            self._say("SKAI", "I have nothing to add.")
+            self._say("", n[:4000], style="pre")
+        if enter is not None:
+            self._offer_enter(enter.path)
         self.agent.finish(self._question, "\n".join([reply] + report))
 
+    def _offer_enter(self, path: Path):
+        rel = self.ws.rel(path)
+        self._say("", f"SKAI asks to open {rel}/ to work inside it.")
+        question = self._question
+
+        def go():
+            self._continue = (path, f"(The user opened {rel}/ for you: this is now the open folder.) "
+                                    f"Go on with the task: {question}")
+            if self.navigate:
+                self.navigate(path)  # Nemo shows it; follow_folder() then continues the task
+            else:
+                self.follow_folder(path)
+        self._say_button(f"Go to {rel}/", go)
+
     # ── running one change (main thread: may ask Yes/No) ─────────────────────
+    def _list_for(self, files: list[Path]) -> str:
+        names = [self.ws.rel(f) for f in files]
+        return "\n".join(names[:2000]) + (f"\n… and {len(names) - 2000} more" if len(names) > 2000 else "")
+
     def _apply(self, ch: Change) -> tuple[bool, str]:
         rel = self.ws.rel(ch.path)
-        if ch.type == "open":
-            self._open_file(ch.path)
-            return True, f"opened {rel} in the editor"
         if ch.type == "mkdir":
             self.ws.mkdir(ch.path)
             return True, f"made folder {rel}/"
         if ch.type == "move":
             self.ws.move(ch.path, ch.to)
-            if self.editor_path == ch.path:
-                self.editor_path = ch.to
-                self.editor_label.set_text(str(ch.to))
             return True, f"moved {rel} → {self.ws.rel(ch.to)}"
+        if ch.type == "move_many":
+            dest = self.ws.rel(ch.to)
+            n = len(ch.files)
+            if n > ASK_ABOVE and not self._confirm(
+                    "Move files?", f"SKAI wants to move {n} files into {dest}/.\nMove them?",
+                    self._list_for(ch.files), f"The {n} files"):
+                return False, f"move {n} files into {dest}/: you answered No"
+            if not ch.to.exists():
+                self.ws.mkdir(ch.to)
+            moved, failed = 0, []
+            for f in ch.files:
+                try:
+                    self.ws.move(f, ch.to / f.name)
+                    moved += 1
+                except (ActionError, OSError) as e:
+                    failed.append(f"{self.ws.rel(f)}: {e}")
+            if failed:
+                raise ActionError(f"moved {moved} of {n} into {dest}/; not moved: " + "; ".join(failed[:5]))
+            return True, f"moved {n} file{'s' if n != 1 else ''} into {dest}/"
+        if ch.type == "delete_many":
+            n = len(ch.files)
+            if not self._confirm("Delete files?", f"SKAI wants to delete {n} file{'s' if n != 1 else ''}.\n"
+                                 "Delete them?", self._list_for(ch.files), f"The {n} files"):
+                return False, f"delete {n} files: you answered No"
+            gone, failed = 0, []
+            for f in ch.files:
+                try:
+                    self.ws.delete(f)
+                    gone += 1
+                except (ActionError, OSError) as e:
+                    failed.append(f"{self.ws.rel(f)}: {e}")
+            if failed:
+                raise ActionError(f"deleted {gone} of {n}; not deleted: " + "; ".join(failed[:5]))
+            return True, f"deleted {n} file{'s' if n != 1 else ''}"
         if ch.type == "delete":
             n = self.ws.count_inside(ch.path)
             what = f"the folder {rel}/ and the {n} items inside it" if ch.path.is_dir() else rel
             if not self._confirm("Delete?", f"SKAI wants to delete {what}.\nDelete it?"):
                 return False, f"delete {rel}: you answered No"
             self.ws.delete(ch.path)
-            if self.editor_path == ch.path:
-                self._close_file(force=True)
             return True, f"deleted {rel}"
         if ch.overwrites:
-            dirty = self.editor_path == ch.path and self.editor.get_buffer().get_modified()
-            text = f"SKAI wants to replace the content of {rel}."
-            if dirty:
-                text += "\nYour unsaved changes in the editor will be lost."
             details = f"NOW (start):\n{ch.old_text[:1500]}\n\nNEW (start):\n{ch.content[:1500]}"
-            if not self._confirm("Replace file?", text + "\nReplace it?", details):
+            if not self._confirm("Replace file?", f"SKAI wants to replace the content of {rel}.\nReplace it?",
+                                 details, "The old and the new text"):
                 return False, f"change {rel}: you answered No"
         self.ws.write_file(ch.path, ch.content)
-        if self.editor_path == ch.path:
-            self._open_file(ch.path, force=True)
         return True, ("changed " if ch.overwrites else "created ") + rel
-
-    # ── editor ───────────────────────────────────────────────────────────────
-    def _editor_allowed(self, p: Path) -> bool:
-        reason = protection_reason(p)
-        if reason and not self.root.active:
-            self._message("Locked", f"{p} is protected ({reason}).\nPress Unlock… first.")
-            return False
-        return True
-
-    def _ask_discard(self) -> bool:
-        if self.editor_path and self.editor.get_buffer().get_modified():
-            return self._confirm("Unsaved changes", f"{self.editor_path.name} has unsaved changes.\nDiscard them?")
-        return True
-
-    def _editor_key(self, _w, ev):
-        if ev.state & Gdk.ModifierType.CONTROL_MASK and ev.keyval in (Gdk.KEY_s, Gdk.KEY_S):
-            self._save()
-            return True
-        return False
-
-    def _open_file(self, p: Path, force: bool = False):
-        p = resolve(p)
-        if not self._editor_allowed(p):
-            return
-        if not force and p != self.editor_path and not self._ask_discard():
-            return
-        try:
-            text = self.ws.read_text(p, EDITOR_LIMIT)
-        except (ActionError, OSError) as e:
-            self._message("Cannot open", str(e))
-            return
-        self.editor_path = p
-        buf = self.editor.get_buffer()
-        buf.set_text(text)
-        buf.set_modified(False)
-        rich = p.suffix.lower() in (".pdf", ".odt")
-        self.editor.set_editable(not rich)
-        self.editor.set_sensitive(True)
-        self.editor_label.set_text(str(p) + ("  (text only, read-only)" if rich else ""))
-        self.editor_label.set_tooltip_text(str(p))
-        self.tabs.set_current_page(1)
-
-    def _open_dialog(self):
-        d = Gtk.FileChooserDialog(title="Open file", transient_for=self._toplevel(), action=Gtk.FileChooserAction.OPEN)
-        d.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Open", Gtk.ResponseType.OK)
-        d.set_current_folder(str(self.ws.folder))
-        if d.run() == Gtk.ResponseType.OK and d.get_filename():
-            f = d.get_filename()
-            d.destroy()
-            self._open_file(Path(f))
-            return
-        d.destroy()
-
-    def _new_file(self):
-        d = Gtk.MessageDialog(transient_for=self._toplevel(), modal=True, message_type=Gtk.MessageType.QUESTION,
-                              buttons=Gtk.ButtonsType.OK_CANCEL, text="New file")
-        d.get_style_context().add_class("skai")
-        d.format_secondary_text("Name (e.g. notes.md, list.txt). For a PDF write Markdown, then Export PDF.")
-        entry = Gtk.Entry(activates_default=True)
-        d.get_message_area().pack_end(entry, False, False, 0)
-        d.set_default_response(Gtk.ResponseType.OK)
-        entry.show()
-        name = entry.get_text().strip() if d.run() == Gtk.ResponseType.OK else ""
-        d.destroy()
-        if not name:
-            return
-        p = resolve(self.ws.folder / name)
-        if not self._editor_allowed(p):
-            return
-        if p.suffix.lower() in (".pdf", ".odt"):
-            p = p.with_suffix(".md")
-        if p.exists():
-            self._message("Exists", f"{p.name} already exists.")
-            return
-        if not self._ask_discard():
-            return
-        try:
-            self.ws.write_file(p, "")
-        except (ActionError, OSError) as e:
-            self._message("Not created", str(e))
-            return
-        self._open_file(p, force=True)
-
-    def _save(self):
-        if not self.editor_path or not self.editor.get_editable():
-            return
-        if not self._editor_allowed(self.editor_path):
-            return
-        try:
-            self.ws.write_file(self.editor_path, self._text(self.editor))
-        except (ActionError, OSError) as e:
-            self._message("Not saved", str(e))
-            return
-        self.editor.get_buffer().set_modified(False)
-        self.editor_label.set_text(f"{self.editor_path}  (saved)")
-
-    def _export_pdf(self):
-        if not self.editor_path or self.editor_path.suffix.lower() == ".pdf":
-            return
-        d = Gtk.FileChooserDialog(title="Export PDF", transient_for=self._toplevel(), action=Gtk.FileChooserAction.SAVE)
-        d.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Export", Gtk.ResponseType.OK)
-        d.set_do_overwrite_confirmation(True)
-        d.set_current_folder(str(self.editor_path.parent))
-        d.set_current_name(self.editor_path.with_suffix(".pdf").name)
-        f = d.get_filename() if d.run() == Gtk.ResponseType.OK else None
-        d.destroy()
-        if not f:
-            return
-        p = resolve(f if f.lower().endswith(".pdf") else f + ".pdf")
-        if not self._editor_allowed(p):
-            return
-        text = self._text(self.editor)
-        if self.editor_path.suffix.lower() not in (".md", ".markdown", ".html", ".htm"):
-            text = "\n".join("    " + line for line in text.splitlines())  # plain text stays as it is
-        try:
-            self.ws.write_file(p, text)
-        except (ActionError, OSError) as e:
-            self._message("Not exported", str(e))
-            return
-        self.editor_label.set_text(f"{self.editor_path}  (exported {p.name})")
-
-    def _close_file(self, force: bool = False):
-        if not force and not self._ask_discard():
-            return
-        self.editor_path = None
-        self.editor.get_buffer().set_text("")
-        self.editor.set_sensitive(False)
-        self.editor_label.set_text("No file open")
-
-    # ── search (no AI) ───────────────────────────────────────────────────────
-    def _add_result(self, text: str, rel: str = ""):
-        lab = Gtk.Label(label=text, xalign=0)
-        lab.set_ellipsize(Pango.EllipsizeMode.END)
-        lab.set_tooltip_text(text)
-        row = Gtk.ListBoxRow()
-        row.add(lab)
-        row.rel = rel
-        self.results.add(row)
-        row.show_all()
-
-    def _search(self):
-        q = self.search_field.get_text().strip()
-        for row in self.results.get_children():
-            self.results.remove(row)
-        if not q:
-            return
-        if self.ws.folder_lock_reason():
-            self._add_result("This folder is locked: press Unlock… first.")
-            return
-        free = Workspace(self.ws.folder, replace(self.settings, subfolders=True, read_contents=True), self.root)
-        try:
-            hits = free.search(q, self.search_inside.get_active(), 500)
-        except ActionError as e:
-            self._add_result(str(e))
-            return
-        if not hits:
-            self._add_result("Nothing found.")
-        for h in hits:
-            self._add_result(h, h.split(":", 1)[0].rstrip("/"))
-
-    def _open_result(self, _lb, row):
-        rel = getattr(row, "rel", "")
-        if rel:
-            p = self.ws.folder / rel
-            if p.is_file():
-                self._open_file(p)
 
     # ── end ──────────────────────────────────────────────────────────────────
     def _on_destroy(self, *_):
-        if self in _panels:
-            _panels.remove(self)
         if self.agent:
             ollama.abort(self.agent.cancel)
         self.root.stop()

@@ -13,11 +13,11 @@ LOOKUPS = ("read", "search", "list", "web")
 
 
 def allowed_types(s: Settings) -> list[str]:
-    types = ["create", "edit", "move", "mkdir", "open", "search", "list"]
+    types = ["create", "edit", "move", "move_many", "mkdir", "enter", "search", "list"]
     if s.read_contents:
         types.append("read")
     if s.allow_delete:
-        types.append("delete")
+        types += ["delete", "delete_many"]
     if s.web_search:
         types.append("web")
     return types
@@ -33,11 +33,14 @@ def _action_lines(s: Settings, b: Budget) -> list[str]:
     if b.tier != "small":
         lines.append('{"type":"edit","path":"name.ext","find":"old words","replace":"new words"} = change only a part')
     lines += [
-        '{"type":"move","from":"old name","to":"new name"} = rename or move',
+        '{"type":"move","from":"old name","to":"new name"} = rename or move one file or folder',
+        '{"type":"move_many","pattern":"*.jpg","to":"photos"} = move every file matching the pattern into a folder '
+        '(made if missing); use it to tidy many files at once',
         '{"type":"mkdir","path":"folder name"} = new folder',
     ]
     if s.allow_delete:
-        lines.append('{"type":"delete","path":"name"} = delete (the user is asked first)')
+        lines.append('{"type":"delete","path":"name"} = delete one file or folder (the user is asked first)')
+        lines.append('{"type":"delete_many","pattern":"*.tmp"} = delete every file matching the pattern (the user is asked first)')
     if s.read_contents:
         lines.append('{"type":"read","path":"name"} = read a file before you summarise or change it')
     lines.append('{"type":"search","query":"words","contents":' + ("true" if s.read_contents else "false")
@@ -46,7 +49,8 @@ def _action_lines(s: Settings, b: Budget) -> list[str]:
         lines.append('{"type":"list","path":"subfolder"} = see a subfolder')
     if s.web_search:
         lines.append('{"type":"web","query":"words"} = search the internet')
-    lines.append('{"type":"open","path":"name"} = show a file to the user in the editor')
+    lines.append('{"type":"enter","path":"subfolder"} = ask the user to open a subfolder, to work inside it; '
+                 'it cannot go back up (that is for the user)')
     return lines
 
 

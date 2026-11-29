@@ -36,6 +36,25 @@ def _local_path(uri: str):
     return Path(unquote(urlparse(uri).path))
 
 
+def _navigate(window, path: Path) -> None:
+    """Make this Nemo window show a folder: type it into Nemo's own location entry and activate it."""
+    def walk(w):
+        if "LocationEntry" in GObject.type_name(w.__gtype__):
+            return w
+        if isinstance(w, Gtk.Container):
+            for c in w.get_children():
+                found = walk(c)
+                if found:
+                    return found
+        return None
+    entry = walk(window)
+    if entry is None:
+        log.warning("Nemo location entry not found: cannot open %s", path)
+        return
+    entry.set_text(str(path))
+    entry.emit("activate")
+
+
 def _views_paned(window):
     """Nemo's Gtk.Paned with the side pane on the left and the file views on the right."""
     def walk(w):
@@ -61,7 +80,7 @@ class SkFilesColumn(GObject.GObject, Nemo.LocationWidgetProvider):
         path = _local_path(uri)
         panel = getattr(window, "_skai_panel", None)
         if panel is None:
-            panel = Panel(path or Path.home())
+            panel = Panel(path or Path.home(), navigate=lambda p, w=window: _navigate(w, p))
             window._skai_panel = panel
             window._skai_mode = "pending"
             GLib.idle_add(self._dock_right, window, panel)
