@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=SKAI sidebar for pcmanfm
+Comment=Shows the SKAI sidebar next to every pcmanfm window
+Exec=python3 "@MAIN@" --daemon
+Icon=system-search
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

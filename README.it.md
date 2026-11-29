@@ -1,9 +1,9 @@
 # sk_files — SKAI per il file manager
 
-Una barra laterale di [Skorpion OS](https://github.com/Endrx2008/skorpion_os) per il file manager: tasto
-destro su una cartella → **SKAI here**, e si apre una finestra stretta sul bordo destro dello schermo. Da
-lì **SKAI** crea, modifica, cerca e riordina i file di quella cartella; puoi anche modificare i file tu e
-cercare senza l'AI. *English: [README.md](README.md).*
+Una barra laterale di [Skorpion OS](https://github.com/Endrx2008/skorpion_os) per il file manager: ogni
+finestra di **pcmanfm** ha la colonna SKAI incollata sul lato destro, e la colonna segue la cartella che
+apri. Da lì **SKAI** crea, modifica, cerca e riordina i file di quella cartella; puoi anche modificare i
+file tu e cercare senza l'AI. *English: [README.md](README.md).*
 
 Funziona con **pcmanfm** e **pcmanfm-qt** (tutti e due leggono le azioni standard dei file manager), su
 Debian e Arch.
@@ -13,16 +13,33 @@ Debian e Arch.
 In Skorpion OS c'è già. Altrove:
 
 ```sh
-sh install-deps.sh     # PyQt6, requests, pdftotext, pkexec (apt o pacman)
-sh install.sh          # aggiunge "SKAI here" al tasto destro e "SKAI Files" al menu
+sh install-deps.sh     # PyQt6, requests, pdftotext, pkexec, AT-SPI, xdotool, wmctrl (apt o pacman)
+sh install.sh          # tasto destro "SKAI here", voce di menu, avvio all'accesso
 ```
 
-Poi chiudi e riapri il file manager. `sh install.sh --remove` toglie di nuovo le due voci.
+Poi esci e rientra nella sessione (o avviala subito: `python3 main.py --daemon &`). Su i3 e Hyprland
+aggiungi alla loro configurazione la riga che stampa `install.sh`, perché non leggono la cartella di
+avvio automatico. `sh install.sh --remove` toglie di nuovo tutto.
 Per tutti gli utenti: copia questa cartella in un posto di root (es. `/usr/lib/sk_files`) e da lì esegui
 `sudo sh install.sh --system`.
 
-Si avvia anche a mano: `python3 main.py CARTELLA`. Gira una sola barra: un secondo "SKAI here" sposta la
-barra già aperta sulla nuova cartella.
+## Parte di pcmanfm
+
+pcmanfm e pcmanfm-qt non possono ospitare da soli un pannello laterale, quindi sk_files parte
+all'accesso (`--daemon`) e:
+
+- mostra la barra quando si apre una finestra del file manager e la nasconde quando si chiude l'ultima;
+- la incolla al lato destro della finestra che stai usando:
+  - **i3** (Lite): la finestra viene divisa, SKAI prende 400 px a destra (finestre fluttuanti: accanto);
+  - **Hyprland** (Mantis): il nuovo riquadro va a destra, o SKAI fluttua accanto a una finestra fluttuante;
+  - **Cinnamon** e gli altri desktop X11: SKAI segue il bordo della finestra senza un bordo suo, e la
+    finestra del file manager viene ristretta se a destra non c'è spazio;
+- segue la cartella aperta nel file manager (legge la barra dell'indirizzo dal bus dell'accessibilità,
+  AT-SPI). Tasto destro → **SKAI here** e il pulsante **Folder…** funzionano sempre.
+
+Il pulsante **×** nasconde la barra fino alla prossima finestra del file manager o a "SKAI here". A mano:
+`python3 main.py CARTELLA`. Gira una sola barra. `SK_FILES_ATTACH=i3|hyprland|x11|none` forza il modo in
+cui viene incollata.
 
 ## La barra
 
@@ -87,7 +104,9 @@ Le impostazioni (i flag, la larghezza) sono in `~/.config/sk_files/settings.json
 
 | File | Cos'è |
 |---|---|
-| `main.py` | avvio, una sola barra |
+| `main.py` | avvio (`--daemon` all'accesso), una sola barra |
+| `sk_files/attach.py` | incolla la barra a pcmanfm (i3, Hyprland, X11) |
+| `sk_files/follow.py`, `follow_worker.py` | segue la cartella aperta in pcmanfm (AT-SPI) |
 | `sk_files/sidebar.py` | la finestra: Chat, Editor, Search, flag, blocco |
 | `sk_files/agent.py` | un turno di SKAI: azioni JSON, controlli, giri di lettura |
 | `sk_files/prompts.py` | cosa viene detto a SKAI, per grandezza del modello |
@@ -95,7 +114,7 @@ Le impostazioni (i flag, la larghezza) sono in `~/.config/sk_files/settings.json
 | `sk_files/fsops.py` | file: regole, lettura, scrittura (PDF/ODT/HTML), ricerca |
 | `sk_files/guard.py`, `root_helper.py` | cartelle protette e programma di aiuto root |
 | `sk_files/ollama.py`, `web.py`, `config.py`, `theme.py` | Ollama, DuckDuckGo, impostazioni, colori |
-| `integration/`, `install.sh`, `install-deps.sh` | azione tasto destro, voce di menu, pacchetti |
+| `integration/`, `install.sh`, `install-deps.sh` | azione tasto destro, voce di menu, avvio automatico, pacchetti |
 
 ## Licenza
 

@@ -11,7 +11,7 @@ import logging
 from dataclasses import replace
 from pathlib import Path
 
-from PyQt6.QtCore import Qt, QThread, pyqtSignal
+from PyQt6.QtCore import Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QGuiApplication, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (QCheckBox, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
                              QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton,
@@ -23,6 +23,8 @@ from .agent import Agent, Change, Plan
 from .config import Settings, load_theme, suite_ollama
 from .fsops import ActionError, Workspace
 from .guard import RootError, RootSession, protection_reason, resolve
+from .attach import make_attacher
+from .follow import FolderFollower, enable_qt_accessibility
 from .theme import colours, stylesheet
 
 log = logging.getLogger(__name__)
@@ -61,8 +63,11 @@ class ChatInput(QPlainTextEdit):
 
 
 class Sidebar(QWidget):
-    def __init__(self, folder: Path):
+    def __init__(self, folder: Path, daemon: bool = False):
         super().__init__()
+        self.daemon = daemon          # started at login: stays alive, shows itself next to pcmanfm
+        self.follow_fm = True         # False after the user closed it, until a new pcmanfm window opens
+        self._pending_folder: Path | None = None
         self.settings = Settings.load()
         self.theme = load_theme()
         self.c = colours(self.theme)
@@ -77,10 +82,54 @@ class Sidebar(QWidget):
         self._question = ""
         self.setWindowTitle("SKAI · sk_files")
         self.setStyleSheet(stylesheet(self.theme))
+        self.attacher = make_attacher(self)
+        if self.attacher and self.attacher.floating():
+            # glued to the pcmanfm frame: no border, no taskbar entry of its own
+            self.setWindowFlags(Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint)
         self._build()
         self._place()
-        self.set_folder(folder)
+        self.set_folder(folder, announce=False)
         self._connect_model()
+        self.follower = FolderFollower(self)
+        self.follower.folder.connect(self.follow_folder)
+        self.follower.unavailable.connect(lambda why: log.info("folder not followed: %s", why))
+        enable_qt_accessibility()
+        self.follower.start()
+
+    def start_attached(self) -> None:
+        """Show next to pcmanfm when one is open; otherwise as a plain window (or stay hidden as daemon)."""
+        if self.attacher:
+            self.attacher.start()
+            QTimer.singleShot(600, self._show_if_alone)
+        elif not self.daemon:
+            self.show()
+
+    def _show_if_alone(self):
+        if not self.isVisible() and not self.daemon:
+            self._place()
+            self.show()
+
+    def bring_up(self, folder: Path | None = None):
+        """"SKAI here" or a second start: this folder, next to the file manager when possible."""
+        self.follow_fm = True
+        if folder is not None:
+            self.set_folder(folder)
+        if not (self.attacher and self.attacher.attach_now()):
+            if not self.isVisible():
+                self._place()
+            self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def follow_folder(self, path: str):
+        """The folder changed in pcmanfm."""
+        p = resolve(path)
+        if p == self.ws.folder:
+            return
+        if self.btn_stop.isEnabled():  # SKAI is answering: switch when it is done
+            self._pending_folder = p
+            return
+        self.set_folder(p)
 
     # ── layout ───────────────────────────────────────────────────────────────
     def _build(self):
@@ -96,6 +145,11 @@ class Sidebar(QWidget):
         btn_folder.setToolTip("Work in another folder")
         btn_folder.clicked.connect(self._choose_folder)
         top.addWidget(btn_folder)
+        btn_close = QPushButton("×")
+        btn_close.setToolTip("Close the sidebar (it comes back with the next file manager window)")
+        btn_close.setFixedWidth(30)
+        btn_close.clicked.connect(self.close)
+        top.addWidget(btn_close)
         lay.addLayout(top)
 
         self.path_label = QLabel()
@@ -234,7 +288,7 @@ class Sidebar(QWidget):
         self.setGeometry(g.right() - width + 1, g.top(), width, g.height())
 
     # ── folder, flags, lock ──────────────────────────────────────────────────
-    def set_folder(self, folder: Path):
+    def set_folder(self, folder: Path, announce: bool = True):
         folder = resolve(folder)
         if not folder.is_dir():
             folder = folder.parent if folder.parent.is_dir() else Path.home()
@@ -248,7 +302,12 @@ class Sidebar(QWidget):
             self.agent.history.clear()
         self.results.clear()
         self._refresh_lock()
-        self._greet()
+        if not announce or not self.transcript.toPlainText().strip():
+            self._greet()
+        elif self.ws.folder_lock_reason():
+            self._say("system", f"Now in {folder} — locked ({self.ws.folder_lock_reason()}): press Unlock… to let SKAI work here.")
+        else:
+            self._say("system", f"Now in {folder}")
 
     def _choose_folder(self):
         d = QFileDialog.getExistingDirectory(self, "Work in folder", str(self.ws.folder))
@@ -382,6 +441,9 @@ class Sidebar(QWidget):
     def _turn_over(self):
         self.btn_stop.setEnabled(False)
         self._update_chat_enabled()
+        if self._pending_folder is not None:
+            p, self._pending_folder = self._pending_folder, None
+            QTimer.singleShot(0, lambda: self.follow_folder(str(p)))
 
     def _plan_failed(self, e):
         self._turn_over()
@@ -627,10 +689,19 @@ class Sidebar(QWidget):
         if not self._ask_discard():
             e.ignore()
             return
+        self.settings.width = self.width()
+        if self.daemon:  # started at login: hide until the next file manager window or "SKAI here"
+            self.follow_fm = False
+            self.hide()
+            e.ignore()
+            return
+        if self.attacher:
+            self.attacher.stop()
+        self.follower.stop()
+        self.follower.wait(2000)
         if self.agent:
             ollama.abort(self.agent.cancel)
         self.root.stop()
-        self.settings.width = self.width()
         try:
             self.settings.save()
         except OSError:

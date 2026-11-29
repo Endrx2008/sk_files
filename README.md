@@ -1,9 +1,9 @@
 # sk_files — SKAI for the file manager
 
-A sidebar of [Skorpion OS](https://github.com/Endrx2008/skorpion_os) for the file manager: right-click a
-folder → **SKAI here**, and a narrow window opens on the right edge of the screen. From there **SKAI**
-creates, edits, finds and tidies the files of that folder; you can also edit files yourself and search
-without the AI. *Italiano: [README.it.md](README.it.md).*
+A sidebar of [Skorpion OS](https://github.com/Endrx2008/skorpion_os) for the file manager: every
+**pcmanfm** window gets the SKAI column glued to its right side, and the column follows the folder you
+open. From there **SKAI** creates, edits, finds and tidies the files of that folder; you can also edit
+files yourself and search without the AI. *Italiano: [README.it.md](README.it.md).*
 
 Works with **pcmanfm** and **pcmanfm-qt** (both read the standard file-manager actions), on Debian and Arch.
 
@@ -12,16 +12,32 @@ Works with **pcmanfm** and **pcmanfm-qt** (both read the standard file-manager a
 In Skorpion OS it is already there. Elsewhere:
 
 ```sh
-sh install-deps.sh     # PyQt6, requests, pdftotext, pkexec (apt or pacman)
-sh install.sh          # adds "SKAI here" to the right-click menu and "SKAI Files" to the menu
+sh install-deps.sh     # PyQt6, requests, pdftotext, pkexec, AT-SPI, xdotool, wmctrl (apt or pacman)
+sh install.sh          # right-click "SKAI here", menu entry, start at login
 ```
 
-Then close and reopen the file manager. `sh install.sh --remove` takes both entries away again.
+Then log out and in again (or start it now: `python3 main.py --daemon &`). On i3 and Hyprland add the
+line that `install.sh` prints to their config, because they do not read the autostart folder.
+`sh install.sh --remove` takes everything away again.
 For every user: copy this folder to a root-owned place (e.g. `/usr/lib/sk_files`) and run
 `sudo sh install.sh --system` from there.
 
-You can also start it by hand: `python3 main.py FOLDER`. Only one sidebar runs: a second "SKAI here"
-moves the open sidebar to the new folder.
+## Part of pcmanfm
+
+pcmanfm and pcmanfm-qt cannot host a side panel themselves, so sk_files runs at login (`--daemon`) and:
+
+- shows the sidebar when a file manager window opens and hides it when the last one closes;
+- glues it to the right side of the window you are using:
+  - **i3** (Lite): the window is split, SKAI takes 400 px on the right (floating windows: beside them);
+  - **Hyprland** (Mantis): the new tile goes on the right, or SKAI floats beside a floating window;
+  - **Cinnamon** and other X11 desktops: SKAI follows the window frame without a border of its own, and
+    the file manager window is made narrower when there is no room on the right;
+- follows the folder open in the file manager (it reads the location bar through the accessibility
+  bus, AT-SPI). Right-click → **SKAI here** and the **Folder…** button still work.
+
+The **×** button hides the sidebar until the next file manager window or "SKAI here". By hand:
+`python3 main.py FOLDER`. Only one sidebar runs. `SK_FILES_ATTACH=i3|hyprland|x11|none` forces the way
+it is glued.
 
 ## The sidebar
 
@@ -85,7 +101,9 @@ Settings (the flags, the width) are in `~/.config/sk_files/settings.json`, the l
 
 | File | What it is |
 |---|---|
-| `main.py` | start, one sidebar only |
+| `main.py` | start (`--daemon` at login), one sidebar only |
+| `sk_files/attach.py` | glues the sidebar to pcmanfm (i3, Hyprland, X11) |
+| `sk_files/follow.py`, `follow_worker.py` | follows the folder open in pcmanfm (AT-SPI) |
 | `sk_files/sidebar.py` | the window: Chat, Editor, Search, flags, lock |
 | `sk_files/agent.py` | one SKAI turn: JSON actions, checks, lookup rounds |
 | `sk_files/prompts.py` | what SKAI is told, by model size |
@@ -93,7 +111,7 @@ Settings (the flags, the width) are in `~/.config/sk_files/settings.json`, the l
 | `sk_files/fsops.py` | files: rules, reading, writing (PDF/ODT/HTML), search |
 | `sk_files/guard.py`, `root_helper.py` | protected folders and the root helper |
 | `sk_files/ollama.py`, `web.py`, `config.py`, `theme.py` | Ollama, DuckDuckGo, settings, colours |
-| `integration/`, `install.sh`, `install-deps.sh` | right-click action, menu entry, packages |
+| `integration/`, `install.sh`, `install-deps.sh` | right-click action, menu entry, autostart, packages |
 
 ## License
 
