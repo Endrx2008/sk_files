@@ -167,15 +167,41 @@ class Panel(Gtk.Box):
         frame.add(self.transcript_sw)
         self.pack_start(frame, True, True, 0)
 
+        # the message box: Enter makes a new line, Ctrl+Enter sends (like the other SKAI plugins)
+        self.input = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR, accepts_tab=False)
+        for side in ("left", "right", "top", "bottom"):
+            getattr(self.input, f"set_{side}_margin")(6)
+        self.input.connect("key-press-event", self._input_key)
+        self.input.set_tooltip_text("Enter: new line · Ctrl+Enter: send")
+        in_sw = Gtk.ScrolledWindow()
+        in_sw.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        in_sw.set_min_content_height(64)
+        in_sw.set_max_content_height(140)
+        in_sw.set_propagate_natural_height(True)
+        in_sw.add(self.input)
+        in_frame = Gtk.Frame()
+        in_frame.set_shadow_type(Gtk.ShadowType.IN)
+        in_frame.add(in_sw)
+        self.pack_start(in_frame, False, False, 0)
+
         bottom = Gtk.Box(spacing=6)
-        self.input = Gtk.Entry(placeholder_text="Ask SKAI…")
-        self.input.connect("activate", lambda *_: self._send())
-        bottom.pack_start(self.input, True, True, 0)
+        hint = Gtk.Label(label="Ctrl+Enter", xalign=0)
+        hint.get_style_context().add_class("dim-label")
+        bottom.pack_start(hint, True, True, 0)
         self.btn_send = Gtk.Button(label="Send")
+        self.btn_send.set_tooltip_text("Send (Ctrl+Enter)")
         self.btn_send.get_style_context().add_class("suggested-action")
         self.btn_send.connect("clicked", lambda *_: self._stop() if self.thinking else self._send())
         bottom.pack_start(self.btn_send, False, False, 0)
         self.pack_start(bottom, False, False, 0)
+
+    def _input_key(self, _w, ev):
+        enter = ev.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter)
+        if enter and ev.state & Gdk.ModifierType.CONTROL_MASK:
+            if not self.thinking:
+                self._send()
+            return True
+        return False  # plain Enter: a new line
 
     def _build_settings(self, relative_to) -> Gtk.Popover:
         pop = Gtk.Popover(relative_to=relative_to)
@@ -396,10 +422,11 @@ class Panel(Gtk.Box):
         self._greet()
 
     def _send(self):
-        q = self.input.get_text().strip()
+        buf = self.input.get_buffer()
+        q = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), True).strip()
         if not q:
             return
-        self.input.set_text("")
+        buf.set_text("")
         self._ask(q, echo=True)
 
     def _ask(self, q: str, echo: bool):

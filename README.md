@@ -30,7 +30,8 @@ It looks like the rest of Nemo (system theme, light or dark); only the name SKAI
 
 - **Header** — the folder Nemo shows. When you open another folder in Nemo the panel follows it; the
   change shows here only, never in the chat.
-- **Chat** — "put the photos in a folder", "make a shopping list in shopping.md", "summarise
+- **Chat** — write in the box (Enter makes a new line, **Ctrl+Enter** sends, like the other SKAI
+  plugins): "put the photos in a folder", "make a shopping list in shopping.md", "summarise
   report.txt into summary.pdf", "where did I write about the budget?", "delete the .tmp files".
   After every answer a dimmed line says what really happened ("Done", "Did not happen", or
   "No files were changed").

@@ -30,7 +30,8 @@ Ha l'aspetto del resto di Nemo (tema di sistema, chiaro o scuro); solo il nome S
 
 - **Intestazione** — la cartella che Nemo mostra. Quando apri un'altra cartella in Nemo il pannello la
   segue; il cambio si vede solo qui, mai nella chat.
-- **Chat** — "metti le foto in una cartella", "fai una lista della spesa in spesa.md", "riassumi
+- **Chat** — scrivi nel riquadro (Invio va a capo, **Ctrl+Invio** invia, come negli altri plugin
+  SKAI): "metti le foto in una cartella", "fai una lista della spesa in spesa.md", "riassumi
   report.txt in riassunto.pdf", "dove ho scritto del budget?", "elimina i file .tmp". Dopo ogni
   risposta una riga attenuata dice cosa è successo davvero ("Done", "Did not happen" o "No files were
   changed").
