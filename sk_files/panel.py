@@ -23,7 +23,7 @@ from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 from . import budget as budget_mod  # noqa: E402
 from . import ollama  # noqa: E402
 from .agent import Agent, Change, Plan  # noqa: E402
-from .config import Settings, suite_ollama  # noqa: E402
+from .config import Settings, suite_host  # noqa: E402
 from .fsops import ActionError, Workspace  # noqa: E402
 from .guard import RootError, RootSession, protection_reason, resolve  # noqa: E402
 from .theme import ACCENT, css  # noqa: E402
@@ -99,7 +99,7 @@ class Panel(Gtk.Box):
         self.settings = Settings.load()
         self.root = RootSession()
         self.ws = Workspace(folder, self.settings, self.root)
-        self.host, self._wanted_model = suite_ollama()
+        self.host = suite_host()
         self.agent: Agent | None = None
         self.budget = budget_mod.SMALL
         self.thinking = False
@@ -346,18 +346,22 @@ class Panel(Gtk.Box):
 
     # ── model ────────────────────────────────────────────────────────────────
     def _connect_model(self):
-        run_in_thread(lambda: ollama.pick_model(self.host, self._wanted_model), self._model_ready, self._model_failed)
+        run_in_thread(lambda: ollama.pick_model(self.host), self._model_ready, self._model_failed)
 
     def _model_ready(self, result):
         name, params = result
+        self.agent = Agent(self.host, name, budget_mod.for_parameters(params), self.ws)
+        self._show_model(name, params)
+        self._update_input()
+
+    def _show_model(self, name, params):
         self.budget = budget_mod.for_parameters(params)
-        self.agent = Agent(self.host, name, self.budget, self.ws)
         size = f"{params / 1e9:.1f}B" if params else "size unknown"
         desc = {"small": "small model: short context, one step at a time",
                 "medium": "medium model: folder tree and parts of files",
                 "large": "large model: full tree, long files, several steps"}[self.budget.tier]
         self.model_label.set_text(f"Model: {name} ({size})\n{desc}")
-        self._update_input()
+        return False
 
     def _model_failed(self, e):
         self.model_label.set_text("AI unavailable")
@@ -440,7 +444,15 @@ class Panel(Gtk.Box):
         self._thinking_mark = self.transcript.get_buffer().get_char_count()
         self._say("", "SKAI is thinking…")
         agent = self.agent
-        run_in_thread(lambda: agent.think(q), self._plan_ready, self._plan_failed)
+        run_in_thread(lambda: self._think(agent, q), self._plan_ready, self._plan_failed)
+
+    def _think(self, agent: Agent, q: str) -> Plan:
+        """In the thread: read the SKAI Manager choice again (AI on/off, model) before every request."""
+        name, params = ollama.pick_model(self.host)
+        if name != agent.model:
+            agent.model, agent.budget = name, budget_mod.for_parameters(params)
+            GLib.idle_add(self._show_model, name, params)
+        return agent.think(q)
 
     def _drop_thinking_line(self):
         buf = self.transcript.get_buffer()
@@ -469,7 +481,7 @@ class Panel(Gtk.Box):
     def _ai_error(self, e):
         kind = getattr(e, "kind", "")
         detail = getattr(e, "detail", str(e))
-        if kind in ("unreachable", "no_model"):
+        if kind in ("disabled", "unreachable", "no_model"):
             self._message(AI_UNAVAILABLE_TITLE, AI_UNAVAILABLE_MESSAGE)
         elif kind == "model_missing":
             self._message("Model missing", f"The model {detail} is not installed in Ollama any more.\n"

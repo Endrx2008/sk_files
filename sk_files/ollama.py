@@ -1,44 +1,31 @@
 # Copyright (C) 2026 Enrico Miot (EndrX)
 # Licensed under GNU GPL v3 or later — see the LICENSE file or <https://www.gnu.org/licenses/>
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Minimal REST client for the local Ollama: list the models, pick the one with the most
-parameters, stream one chat answer (inactivity timeout instead of a total one: a 1-CPU PC
-writes about 13 tokens per second)."""
+"""Minimal REST client for the local Ollama: list the models, pick the one SKAI Manager chose (or the
+chat model with the most parameters), stream one chat answer (inactivity timeout instead of a total
+one: a 1-CPU PC writes about 13 tokens per second)."""
 
 from __future__ import annotations
 
 import json
-import re
 import threading
 
 import requests
 
+from . import skai_settings
+from .config import SKAI_APP_ID
+
 LIST_TIMEOUT = 5
 INACTIVITY_TIMEOUT = 600  # seconds without a new token before giving up
 
-_PARAMETERS = re.compile(r"([\d.]+)\s*([KMBT]?)", re.IGNORECASE)
-_SCALE = {"": 1, "K": 1e3, "M": 1e6, "B": 1e9, "T": 1e12}
-
 
 class OllamaError(Exception):
-    """kind: unreachable | no_model | model_missing | timeout | server | invalid | cancelled"""
+    """kind: disabled | unreachable | no_model | model_missing | timeout | server | invalid | cancelled"""
 
     def __init__(self, kind: str, detail: str = ""):
         super().__init__(f"{kind}: {detail}" if detail else kind)
         self.kind = kind
         self.detail = detail
-
-
-def parameter_count(model: dict) -> float:
-    """Parameters of one entry of /api/tags ("14.8B", "494.03M"); 0 when unknown."""
-    text = str((model.get("details") or {}).get("parameter_size") or "").strip()
-    m = _PARAMETERS.match(text)
-    if not m:
-        return 0.0
-    try:
-        return float(m.group(1)) * _SCALE[m.group(2).upper()]
-    except ValueError:
-        return 0.0
 
 
 def list_models(host: str) -> list[dict]:
@@ -54,23 +41,19 @@ def list_models(host: str) -> list[dict]:
         raise OllamaError("invalid", "Ollama sent a list that is not JSON") from e
 
 
-def _is_chat_model(m: dict) -> bool:
-    fam = " ".join([str((m.get("details") or {}).get("family") or "")]
-                   + [str(f) for f in (m.get("details") or {}).get("families") or []]).lower()
-    return "bert" not in fam and "embed" not in str(m.get("name", "")).lower()
-
-
-def pick_model(host: str, wanted: str = "") -> tuple[str, float]:
-    """(name, parameters) of the model to use: the configured one if it is installed, otherwise
-    the chat model with the most parameters (size on disk only breaks ties)."""
-    models = [m for m in list_models(host) if _is_chat_model(m)]
-    if not models:
+def pick_model(host: str) -> tuple[str, float]:
+    """(name, parameters) of the model to use. The SKAI settings are read now, so a change made in
+    SKAI Manager counts at once: AI off -> OllamaError("disabled"); otherwise the chat model chosen
+    there if it is installed, else the chat model with the most parameters (embedding models never)."""
+    settings = skai_settings.read_settings()
+    if not skai_settings.app_config(SKAI_APP_ID, settings)["enabled"]:
+        raise OllamaError("disabled", "AI is turned off in SKAI Manager")
+    models = list_models(host)
+    name = skai_settings.pick_chat_model(SKAI_APP_ID, models, settings)
+    if not name:
         raise OllamaError("no_model", "Ollama has no chat model installed")
-    for m in models:
-        if wanted and m.get("name") in (wanted, f"{wanted}:latest"):
-            return m["name"], parameter_count(m)
-    best = max(models, key=lambda m: (parameter_count(m), m.get("size", 0) or 0))
-    return best["name"], parameter_count(best)
+    entry = next(m for m in models if (m.get("name") or m.get("model")) == name)
+    return name, skai_settings.parameter_count(entry)
 
 
 def chat(host: str, model: str, messages: list[dict], *, num_ctx: int, num_predict: int,

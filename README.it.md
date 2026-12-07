@@ -85,8 +85,12 @@ Hyprland va avviato).
 ## SKAI e la grandezza del modello
 
 sk_files usa l'Ollama locale scritto in `~/.config/skorpion-suite/settings.json` (predefinito
-`http://localhost:11434`) e il modello di chat installato con più parametri, come ogni app SKAI. I modelli
-si gestiscono con SKAI Manager (Alt + F9). Quanti dati passa al modello dipende dalla sua grandezza:
+`http://localhost:11434`). Il modello si sceglie solo in SKAI Manager (Alt + F9), sk_files non ha un
+selettore di modello: si usa il modello di chat scelto se è installato; in automatico (o se il modello
+scelto è stato rimosso) si usa il modello di chat installato con più parametri, e i modelli di embedding
+non vengono mai usati. Se in SKAI Manager l'AI è spenta per sk_files, SKAI mostra "AI unavailable". La
+scelta viene riletta a ogni richiesta. sk_files si elenca da solo in SKAI Manager quando Nemo lo carica.
+Quanti dati passa al modello dipende dalla sua grandezza:
 
 | Modello | Contesto | Elenco cartella | Testo di un file | Letture prima di agire | Azioni per risposta |
 |---|---|---|---|---|---|

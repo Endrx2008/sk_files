@@ -22,17 +22,20 @@ for a in "$@"; do
 done
 EXT="$DATA/nemo-python/extensions"
 APPS="$DATA/applications"
+SKAI_APPS="$DATA/skorpion-suite/apps.d"   # descriptor that lists sk_files in SKAI Manager
 # entries of the older pcmanfm version of sk_files, removed in both cases
 rm -f "$DATA/file-manager/actions/skai-here.desktop" "$AUTOSTART/sk-files-daemon.desktop"
 if [ "$REMOVE" = 1 ]; then
-    rm -f "$EXT/sk_files_nemo.py" "$APPS/sk-files.desktop"
+    rm -f "$EXT/sk_files_nemo.py" "$APPS/sk-files.desktop" "$SKAI_APPS/sk_files.json"
     echo "Removed from $DATA. Close Nemo (nemo -q) and open it again."
     exit 0
 fi
-mkdir -p "$EXT" "$APPS"
+mkdir -p "$EXT" "$APPS" "$SKAI_APPS"
+cp "$HERE/integration/sk_files.json" "$SKAI_APPS/sk_files.json"
 ln -sf "$HERE/nemo/sk_files_nemo.py" "$EXT/sk_files_nemo.py"
 sed "s|@MAIN@|$HERE/main.py|g" "$HERE/integration/sk-files.desktop.in" > "$APPS/sk-files.desktop"
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$APPS" 2>/dev/null || true
 echo "Installed: $EXT/sk_files_nemo.py -> $HERE/nemo/sk_files_nemo.py"
 echo "           $APPS/sk-files.desktop"
+echo "           $SKAI_APPS/sk_files.json"
 echo "Close Nemo (nemo -q) and open it again: every window gets the SKAI column on the right."

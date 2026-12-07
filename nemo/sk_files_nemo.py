@@ -24,7 +24,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Nemo", "3.0")
 from gi.repository import GLib, GObject, Gtk, Nemo  # noqa: E402
 
-from sk_files.config import Settings, setup_logging  # noqa: E402
+from sk_files.config import Settings, register_skai, setup_logging  # noqa: E402
 from sk_files.panel import Panel  # noqa: E402
 
 log = logging.getLogger("sk_files.nemo")
@@ -73,6 +73,7 @@ class SkFilesColumn(GObject.GObject, Nemo.LocationWidgetProvider):
     def __init__(self):
         super().__init__()
         setup_logging()
+        register_skai()  # lists sk_files in SKAI Manager; never raises
 
     def get_widget(self, uri, window):
         if "Desktop" in type(window).__name__ or "Desktop" in GObject.type_name(window.__gtype__):

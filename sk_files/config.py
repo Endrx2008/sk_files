@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Enrico Miot (EndrX)
 # Licensed under GNU GPL v3 or later — see the LICENSE file or <https://www.gnu.org/licenses/>
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Paths, the sidebar's own settings (the flags) and the suite settings (Ollama host + model)."""
+"""Paths, the sidebar's own settings (the flags) and the suite settings (Ollama host; the model choice is in skai_settings)."""
 
 from __future__ import annotations
 
@@ -40,9 +40,10 @@ def log_file() -> Path:
     return cache_dir() / f"{APP_NAME}.log"
 
 
-# Written by SKAI Manager and the setup wizard: the Ollama every Skorpion app uses.
+# Written by SKAI Manager and the setup wizard: the Ollama every Skorpion app uses (the model is chosen in SKAI Manager).
 SUITE_SETTINGS_FILE = _xdg("XDG_CONFIG_HOME", ".config") / "skorpion-suite" / "settings.json"
 DEFAULT_OLLAMA_HOST = "http://localhost:11434"
+SKAI_APP_ID = "sk_files"  # key in skai_apps of the suite settings and id of the SKAI Manager descriptor
 
 
 @dataclass
@@ -68,16 +69,25 @@ class Settings:
         config_file().write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
 
 
-def suite_ollama() -> tuple[str, str]:
-    """(host, model) from ~/.config/skorpion-suite/settings.json; model "" = automatic (most parameters)."""
+def suite_host() -> str:
+    """Ollama host from ~/.config/skorpion-suite/settings.json (the model is picked by ollama.pick_model)."""
     try:
         data = json.loads(SUITE_SETTINGS_FILE.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
             data = {}
     except Exception:
         data = {}
-    host = str(data.get("ollama_host") or DEFAULT_OLLAMA_HOST).rstrip("/")
-    return host, str(data.get("ollama_model") or "")
+    return str(data.get("ollama_host") or DEFAULT_OLLAMA_HOST).rstrip("/")
+
+
+def register_skai() -> None:
+    """Lists sk_files in SKAI Manager (descriptor in ~/.local/share/skorpion-suite/apps.d). Never raises."""
+    try:
+        from . import skai_settings
+        skai_settings.register_app(SKAI_APP_ID, "SKAI for Files",
+                                   "Nemo file manager: SKAI panel for files and folders", kinds=("chat",))
+    except Exception:
+        pass
 
 
 def setup_logging() -> None:

@@ -82,8 +82,11 @@ A polkit agent must run in your session (Cinnamon has one; on i3 or Hyprland sta
 ## SKAI and the size of the model
 
 sk_files talks to the local Ollama set in `~/.config/skorpion-suite/settings.json` (default
-`http://localhost:11434`) and uses the installed chat model with the most parameters, like every SKAI app.
-Models are managed with SKAI Manager (Alt + F9). How much it gives the model depends on its size:
+`http://localhost:11434`). The model is chosen only in SKAI Manager (Alt + F9), there is no model selector in
+sk_files: the chosen chat model is used if it is installed; on automatic (or if the chosen model was removed)
+it is the installed chat model with the most parameters, and embedding models are never used. If AI is turned
+off for sk_files in SKAI Manager, SKAI shows "AI unavailable". The choice is read again at every request.
+sk_files lists itself in SKAI Manager when Nemo loads it. How much it gives the model depends on its size:
 
 | Model | Context | Folder list | Text of one file | Lookups before acting | Actions per answer |
 |---|---|---|---|---|---|
